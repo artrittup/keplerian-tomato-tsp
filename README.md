@@ -8,6 +8,8 @@ This project focuses on solving the Keplerian Tomato Traveling Salesperson Probl
 
 CUDA acceleration and interactive OpenGL visualization are planned. The current implementation runs on the CPU.
 
+The standalone CUDA toolchain smoke test targets `sm_89`. [Windows setup and smoke test](docs/cuda-smoke-test.md)
+
 ## Project structure
 
 | Directory | Contents |

@@ -14,6 +14,8 @@ The repository was clean on `main` at `5987c14`. The root CMake project uses C++
 
 ## Minimum installation and smoke test
 
+Phase 8B records the installed versions, the standalone FP64 smoke test, and the workaround required by the verified Build Tools directory layout. [Verified Windows setup](cuda-smoke-test.md)
+
 Use **CUDA Toolkit 13.3 Update 1 (13.3.1)** with **Visual Studio Build Tools 2026 (18.x), MSVC v14.50 x64 (`cl` 19.50.x)** and **Windows 11 SDK 10.0.26100**. NVIDIA's versioned CUDA 13.3 Windows table lists Windows 11 25H2 and native x64 Visual Studio 2026 with MSVC 19.5x and C++17. Microsoft lists 14.50/19.50 as a long-term toolset. This pins the compiler independently of the Build Tools bootstrapper's current channel version. Driver 610.60 already initializes this GPU and reports CUDA 13.3 support. Reuse it for the first smoke test and compile native `sm_89` code. The toolkit and Windows display driver have separate installers for this release. [NVIDIA Windows compiler support][windows] · [CUDA 13.3.1 release notes][release] · [NVIDIA driver compatibility][compatibility] · [Microsoft MSVC versioning][msvc-version]
 
 After installation approval, use these selections.
@@ -32,7 +34,7 @@ After installation approval, use these selections.
 3. Use a separate **x64 Developer Command Prompt** for CUDA. Replace the Build Tools installation placeholder, then verify the compiler and SDK the process actually resolves. Use the existing Ninja executable or pass its absolute path to CMake through `CMAKE_MAKE_PROGRAM` if it is outside PATH. Keep the existing MinGW CPU presets and build directories for the verification oracle. [Microsoft command-line build environment][vcvars]
 
    ```bat
-   call "<Build Tools install>\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.50
+   call "<Build Tools install>\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -winsdk=10.0.26100.0 -vcvars_ver=14.50
    where cl.exe
    cl
    set VCToolsVersion
