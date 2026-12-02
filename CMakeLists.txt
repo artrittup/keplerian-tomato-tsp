@@ -79,13 +79,23 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
         benchmarks/phase8c/OrbitalBatchBenchmark.cpp src/Problem.cpp
     )
     target_link_libraries(orbital_batch_benchmark PRIVATE cpu_transfer_batch transfer_trace_reader)
+    add_executable(orbital_propagation_reference EXCLUDE_FROM_ALL
+        benchmarks/phase8d/PropagationReference.cpp src/Problem.cpp
+    )
+    target_link_libraries(orbital_propagation_reference PRIVATE
+        transfer_trace_reader Keplerian_toolbox::keplerian_toolbox
+    )
     set_target_properties(orbital_batch_benchmark PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/orbital-batch"
+    )
+    set_target_properties(orbital_propagation_reference PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/orbital-propagation"
     )
 
     if(WIN32)
         copy_pykep_runtime(keplerian_tsp)
         copy_pykep_runtime(orbital_batch_benchmark)
+        copy_pykep_runtime(orbital_propagation_reference)
         set_target_properties(fixed_order_schedule PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-order"
         )
