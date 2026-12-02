@@ -30,7 +30,7 @@ Run these commands from the repository root in PowerShell. Put `cmake`, `ctest`,
 
 ### Dependency-free C++17 build
 
-Use a C++17 compiler available in your shell. If you have several compilers, pass `-DCMAKE_CXX_COMPILER:FILEPATH=<path-to-compiler>` at configure time. The transfer backend is off by default. This configuration runs the **12 parser and solution tests**.
+Use a C++17 compiler available in your shell. If you have several compilers, pass `-DCMAKE_CXX_COMPILER:FILEPATH=<path-to-compiler>` at configure time. The transfer backend is off by default. This configuration runs **17 tests** for the parser, solution model, and binary trace reader.
 
 ```powershell
 cmake -S . -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DKTTSP_ENABLE_TRANSFER_SOLVER=OFF -DBUILD_TESTING=ON
@@ -71,7 +71,7 @@ cmake --build build/transfer-x64
 ctest --test-dir build/transfer-x64 --output-on-failure
 ```
 
-`CMAKE_PREFIX_PATH` points to the PyKEP install prefix. You can instead set `keplerian_toolbox_DIR` to the directory containing `keplerian_toolbox-config.cmake`, typically `lib/cmake/keplerian_toolbox` under that prefix. Set `BOOST_INCLUDEDIR` to the directory that contains `boost/version.hpp` and `BOOST_LIBRARYDIR` to the directory containing the two Boost libraries. The `CMP0167` and Boost options select the legacy `FindBoost` module and the explicit static-library paths used in the verified build. This configuration runs **112 standard tests**. [CMake CMP0167](https://cmake.org/cmake/help/v4.0/policy/CMP0167.html)
+`CMAKE_PREFIX_PATH` points to the PyKEP install prefix. You can instead set `keplerian_toolbox_DIR` to the directory containing `keplerian_toolbox-config.cmake`, typically `lib/cmake/keplerian_toolbox` under that prefix. Set `BOOST_INCLUDEDIR` to the directory that contains `boost/version.hpp` and `BOOST_LIBRARYDIR` to the directory containing the two Boost libraries. The `CMP0167` and Boost options select the legacy `FindBoost` module and the explicit static-library paths used in the verified build. This configuration runs **120 standard tests**. [CMake CMP0167](https://cmake.org/cmake/help/v4.0/policy/CMP0167.html)
 
 With the backend enabled, call `SolutionEvaluator::evaluate(problem, solution, policy)` to validate a complete route. Choose `DeltaVPolicy::Strict` or `DeltaVPolicy::PublishedEvaluator` for the leg limits. Both use the same structural checks. The result reports the scheduled completion time, per-leg costs and classifications, total accepted Delta-V, exception count, and the first failure.
 
@@ -92,6 +92,10 @@ The standard tests include a small end-to-end replay and strict validation of th
 Use `--trace FILE` to capture exact orbital queries and `--profile on` to break down orbital and cache work. The default scheduler uses the tree cache index. Select `--schedule-cache-index hash` to compare the alternative. [CPU benchmarking and trace format](docs/cpu-benchmarking.md)
 
 The `cpu_baseline` target links the shared orbital and validation code with the matrix, assembler, and scheduler. The experimental commands below keep their existing executable names and options.
+
+### Orbital batch benchmark
+
+Build `orbital_batch_benchmark` explicitly in the PyKEP-enabled build to replay a `KTTSPQ1` trace using the CPU batch interface. Use `--verify` to compare every result against a direct scalar call, or run paired `--scalar` and default batch measurements at the same size and call limit. [Batch interface, commands, and measurements](docs/orbital-batch.md)
 
 ### Bounded beam-search experiment
 

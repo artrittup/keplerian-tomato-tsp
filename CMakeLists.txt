@@ -17,6 +17,9 @@ add_executable(keplerian_tsp
 )
 target_link_libraries(keplerian_tsp PRIVATE solution)
 
+add_library(transfer_trace_reader STATIC src/TransferTraceReader.cpp)
+target_include_directories(transfer_trace_reader PUBLIC include)
+
 option(KTTSP_ENABLE_TRANSFER_SOLVER "Build the PyKEP v2.6 transfer solver" OFF)
 if(KTTSP_ENABLE_TRANSFER_SOLVER)
     if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -26,6 +29,9 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
     add_library(transfer_solver STATIC src/TransferSolver.cpp src/OrbitalDiagnostics.cpp)
     target_include_directories(transfer_solver PUBLIC include)
     target_link_libraries(transfer_solver PRIVATE Keplerian_toolbox::keplerian_toolbox)
+
+    add_library(cpu_transfer_batch STATIC src/CpuTransferBatch.cpp)
+    target_link_libraries(cpu_transfer_batch PUBLIC transfer_solver)
 
     add_library(solution_evaluator STATIC src/SolutionEvaluator.cpp)
     target_link_libraries(solution_evaluator PUBLIC transfer_solver PRIVATE solution)
@@ -69,9 +75,17 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
     target_link_libraries(fragment_assemble PRIVATE fragment_assembly fixed_order_scheduler)
     add_executable(cpu_baseline src/CpuBaselineCli.cpp src/Problem.cpp)
     target_link_libraries(cpu_baseline PRIVATE fragment_assembly fixed_order_scheduler solution_evaluator)
+    add_executable(orbital_batch_benchmark EXCLUDE_FROM_ALL
+        benchmarks/phase8c/OrbitalBatchBenchmark.cpp src/Problem.cpp
+    )
+    target_link_libraries(orbital_batch_benchmark PRIVATE cpu_transfer_batch transfer_trace_reader)
+    set_target_properties(orbital_batch_benchmark PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/orbital-batch"
+    )
 
     if(WIN32)
         copy_pykep_runtime(keplerian_tsp)
+        copy_pykep_runtime(orbital_batch_benchmark)
         set_target_properties(fixed_order_schedule PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-order"
         )
@@ -118,7 +132,18 @@ if(BUILD_TESTING)
         add_test(NAME solution_${test_case} COMMAND solution_tests ${test_case})
     endforeach()
 
+    add_executable(transfer_trace_reader_tests tests/TransferTraceReaderTests.cpp)
+    target_link_libraries(transfer_trace_reader_tests PRIVATE transfer_trace_reader)
+    foreach(test_case IN ITEMS bit_patterns block_boundary invalid_header truncated empty_and_io_failure)
+        add_test(NAME transfer_trace_${test_case} COMMAND transfer_trace_reader_tests ${test_case})
+    endforeach()
+
     if(KTTSP_ENABLE_TRANSFER_SOLVER)
+        add_executable(transfer_batch_tests tests/TransferBatchTests.cpp)
+        target_link_libraries(transfer_batch_tests PRIVATE cpu_transfer_batch)
+        foreach(test_case IN ITEMS order_and_results budget snapshot)
+            add_test(NAME transfer_batch_${test_case} COMMAND transfer_batch_tests ${test_case})
+        endforeach()
         add_executable(transfer_solver_tests tests/TransferSolverTests.cpp src/Problem.cpp)
         target_link_libraries(transfer_solver_tests PRIVATE transfer_solver)
         add_executable(solution_evaluator_tests tests/SolutionEvaluatorTests.cpp src/Problem.cpp)
@@ -143,6 +168,10 @@ if(BUILD_TESTING)
         target_link_libraries(fragment_assembly_tests PRIVATE fragment_assembly)
         if(WIN32)
             # Give the app and each test executable its own DLL copy.
+            set_target_properties(transfer_batch_tests PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/transfer-batch-tests"
+            )
+            copy_pykep_runtime(transfer_batch_tests)
             set_target_properties(transfer_solver_tests PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/transfer-tests"
             )

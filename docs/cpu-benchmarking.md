@@ -58,6 +58,8 @@ Read the magic before reading records. Python's `struct` layout `<IIQQ` reads ex
 
 The Phase 7C default trace has **5,204,320 records**, occupies 124,903,688 bytes, and has SHA-256 `11a9acc916fbd29f51dbdec6fd68f6e9cc99b84edeede704223b789d90afb8a4`. It uses the Phase 7A configuration and dataset hashes. Its first record is `0 → 1`, departure 99.9995 and flight duration 4.0005 days. The final 48 records repeat the preceding selected schedule validation records byte for byte. The repeated check is part of the workload. [Dataset and solution provenance](cpu-baseline.md#reference-and-expected-accounting)
 
+Phase 8C provides a standalone C++17 reader, PyKEP batch replay, and bitwise scalar comparison for this trace. [Batch replay commands and measurements](orbital-batch.md)
+
 ## Scheduling profile and cache experiment
 
 One diagnostic tree run measured 83.361 seconds in scheduling, including 4,000,048 solver entries. The solver timer includes its subphases. The cache timer excludes the orbital call. Remaining time includes timing proposal work, window exploration, decoding, and measurement overhead. These are diagnostic measurements with tracing and profiling enabled.
