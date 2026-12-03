@@ -88,6 +88,15 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
     add_executable(lambert_reference EXCLUDE_FROM_ALL benchmarks/phase8e/LambertReference.cpp src/Problem.cpp)
     target_link_libraries(lambert_reference PRIVATE transfer_trace_reader Keplerian_toolbox::keplerian_toolbox)
     set_target_properties(lambert_reference PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lambert")
+    if(WIN32)
+        add_library(kttsp_cpu_oracle SHARED EXCLUDE_FROM_ALL benchmarks/phase8f/CpuOracle.cpp)
+        target_link_libraries(kttsp_cpu_oracle PRIVATE transfer_solver Keplerian_toolbox::keplerian_toolbox)
+        set_target_properties(kttsp_cpu_oracle PROPERTIES
+            PREFIX ""
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cuda-oracle"
+        )
+        copy_pykep_runtime(kttsp_cpu_oracle)
+    endif()
     set_target_properties(orbital_batch_benchmark PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/orbital-batch"
     )

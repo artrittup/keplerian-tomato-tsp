@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.20)
+set(CMAKE_CUDA_ARCHITECTURES 89-real)
+project(KttspCudaTransfer LANGUAGES CXX CUDA)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_EXTENSIONS OFF)
+set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
+
+add_library(cuda_transfer STATIC CudaTransferBatch.cu)
+target_include_directories(cuda_transfer PUBLIC . ../../include PRIVATE ../propagation ../lambert)
+target_compile_options(cuda_transfer PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
+
+if(WIN32)
+    add_executable(cuda_transfer_replay TransferReplay.cpp ../../src/Problem.cpp ../../src/TransferTraceReader.cpp)
+    target_include_directories(cuda_transfer_replay PRIVATE ../../benchmarks/phase8f)
+    target_link_libraries(cuda_transfer_replay PRIVATE cuda_transfer)
+endif()
+
+include(CTest)
+set(KTTSP_TRANSFER_ORACLE "" CACHE FILEPATH "Optional pinned UCRT64 oracle DLL for the fixture regression")
+if(BUILD_TESTING)
+    add_executable(cuda_transfer_tests TransferTests.cpp)
+    target_link_libraries(cuda_transfer_tests PRIVATE cuda_transfer)
+    add_test(NAME cuda_combined_transfer COMMAND cuda_transfer_tests)
+    set_tests_properties(cuda_combined_transfer PROPERTIES TIMEOUT 60)
+    if(WIN32 AND KTTSP_TRANSFER_ORACLE)
+        add_test(NAME cuda_combined_fixtures COMMAND cuda_transfer_replay fixtures
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../data/easy.kttsp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/transfer-reference.txt"
+            "${KTTSP_TRANSFER_ORACLE}")
+        set_tests_properties(cuda_combined_fixtures PROPERTIES TIMEOUT 60)
+    endif()
+endif()

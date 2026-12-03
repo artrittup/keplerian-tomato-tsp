@@ -145,8 +145,42 @@ struct Geometry
     }
 };
 
+// Optional combined-transfer diagnostics. Standalone Lambert need not collect them.
+struct SearchInfo
+{
+    double ratioUncertainty;
+    double timeUncertainty;
+    double secondBest = infinity;
+    bool nearBirth = false;
+    bool referenceRisk = false;
+};
+
+__device__ inline bool riskyReferenceBound(const Curve &curve, double t0, int turns)
+{
+    // Follow the unbracketed stationarity iteration only while it stays in the
+    // physically relevant half interval. The prediction never supplies a root.
+    double x = 0, t = t0;
+    for (int i = 0; i < 14; ++i)
+    {
+        const double d = curve.derivative(x,t);
+        const double dd = curve.second(x,t,d);
+        const double y = curve.y(x), y2 = y*y;
+        const double l2 = curve.lambda*curve.lambda;
+        const double ddd = (7*x*dd + 8*d - 6*curve.chordRatio*l2*l2*curve.lambda*x/(y2*y2*y))
+            / ((1-x)*(1+x));
+        const double next = x - d*dd/(dd*dd - d*ddd/2);
+        if (!(next >= 0 && next < 1)) { return true; }
+        if (fabs(next-x) < 1e-13) { return fabs(d) > 1e-9; }
+        x = next;
+        t = curve.time(x,turns);
+        if (!isfinite(t)) { return true; }
+    }
+    return true;
+}
+
 __device__ inline void record(const Geometry &g, const Curve &curve, bool solved, double x,
-                              int direction, int branch, const Query &q, Result &r, Candidate *diagnostics)
+                              int direction, int branch, const Query &q, Result &r, Candidate *diagnostics,
+                              SearchInfo *info)
 {
     const auto c = solved ? g.velocities(curve, x, direction, q)
                           : Candidate{BranchStatus::NumericalFailure, {}, {}, infinity};
@@ -156,13 +190,15 @@ __device__ inline void record(const Geometry &g, const Curve &curve, bool solved
     ++r.counts[direction];
     if (c.deltaV < r.deltaV)
     {
+        if (info) { info->secondBest = r.deltaV; }
         r.deltaV = c.deltaV;
         r.winner = index;
     }
+    else if (info && c.deltaV < info->secondBest) { info->secondBest = c.deltaV; }
 }
 
 __device__ inline void solveDirection(const Geometry &g, Curve curve, int direction, const Query &q,
-                                      Result &result, Candidate *diagnostics)
+                                      Result &result, Candidate *diagnostics, SearchInfo *info)
 {
     const double t = g.target;
     const double t00 = acos(curve.lambda) + curve.lambda * sqrt(curve.chordRatio);
@@ -178,35 +214,47 @@ __device__ inline void solveDirection(const Geometry &g, Curve curve, int direct
     }
     double x = 0;
     bool solved = curve.root(t, 0, -1, hi, guess, true, x);
-    record(g, curve, solved, x, direction, 0, q, result, diagnostics);
-    const int possibleTurns = min(revolutionCap, static_cast<int>(t/pi));
+    record(g, curve, solved, x, direction, 0, q, result, diagnostics, info);
+    const int uncapped = static_cast<int>(t/pi);
+    const int possibleTurns = min(revolutionCap, uncapped);
+    if (info && uncapped > 0 && uncapped <= revolutionCap && t < t00 + uncapped*pi)
+    {
+        info->referenceRisk |= riskyReferenceBound(curve,t00 + uncapped*pi,uncapped);
+    }
     for (int turns = 1; turns <= possibleTurns; ++turns)
     {
         const double middle = curve.minimum(turns);
         const double minTime = curve.time(middle, turns);
         if (!isfinite(minTime))
         {
-            record(g, curve, false, 0, direction, 2*turns-1, q, result, diagnostics);
-            record(g, curve, false, 0, direction, 2*turns, q, result, diagnostics);
+            record(g, curve, false, 0, direction, 2*turns-1, q, result, diagnostics, info);
+            record(g, curve, false, 0, direction, 2*turns, q, result, diagnostics, info);
             continue;
+        }
+        if (info)
+        {
+            const double safeRatio = curve.chordRatio - info->ratioUncertainty;
+            info->nearBirth |= safeRatio <= 0 ||
+                fabs(minTime-t) <= info->timeUncertainty + info->ratioUncertainty/sqrt(safeRatio)
+                + 8e-12*t;
         }
         if (minTime > t) { break; }
         const double left = pow((turns + 1)*pi/(8*t), 2.0/3);
         const double right = pow(8*t/(turns*pi), 2.0/3);
         if (t == minTime)
         {
-            record(g, curve, true, middle, direction, 2*turns-1, q, result, diagnostics);
-            record(g, curve, true, middle, direction, 2*turns, q, result, diagnostics);
+            record(g, curve, true, middle, direction, 2*turns-1, q, result, diagnostics, info);
+            record(g, curve, true, middle, direction, 2*turns, q, result, diagnostics, info);
             continue;
         }
         solved = curve.root(t, turns, -1, middle, (left-1)/(left+1), true, x);
-        record(g, curve, solved, x, direction, 2*turns-1, q, result, diagnostics);
+        record(g, curve, solved, x, direction, 2*turns-1, q, result, diagnostics, info);
         solved = curve.root(t, turns, middle, 1, (right-1)/(right+1), false, x);
-        record(g, curve, solved, x, direction, 2*turns, q, result, diagnostics);
+        record(g, curve, solved, x, direction, 2*turns, q, result, diagnostics, info);
     }
 }
 
-__device__ inline Result evaluate(const Query &q, Candidate *diagnostics)
+__device__ inline Result evaluate(const Query &q, Candidate *diagnostics, SearchInfo *info = nullptr)
 {
     Result result{Status::InvalidInput, {}, 0, noWinner, infinity};
     if (diagnostics)
@@ -240,8 +288,8 @@ __device__ inline Result evaluate(const Query &q, Candidate *diagnostics)
     const Geometry g{radial1, radial2, tangent1, tangent2, r1, r2,
                      sqrt(mu*s/2), rho, sqrt((1-rho)*(1+rho)), time};
     const double lambda = copysign(sqrt(fmax(0.0, 1-ratio)), plane.z);
-    solveDirection(g, {lambda, ratio}, 0, q, result, diagnostics);
-    solveDirection(g, {-lambda, ratio}, 1, q, result, diagnostics);
+    solveDirection(g, {lambda, ratio}, 0, q, result, diagnostics, info);
+    solveDirection(g, {-lambda, ratio}, 1, q, result, diagnostics, info);
     if (result.failedBranches) { result.status = Status::NumericalFailure; }
     else if (result.winner != noWinner) { result.status = Status::Ok; }
     return result;

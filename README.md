@@ -14,6 +14,8 @@ The standalone FP64 CUDA propagator evaluates orbital endpoint states in batches
 
 The standalone CUDA Lambert solver evaluates both directions and multi-revolution branches using supplied endpoints. [CUDA Lambert tests and benchmark](docs/cuda-lambert.md)
 
+The standalone combined CUDA evaluator keeps propagated endpoints on-device and can recheck uncertain transfers with the pinned CPU oracle. [Combined CUDA validation and benchmarks](docs/cuda-transfer.md)
+
 ## Project structure
 
 | Directory | Contents |
