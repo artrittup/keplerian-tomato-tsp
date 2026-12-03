@@ -2,8 +2,9 @@ add_library(kttsp_orbit_scene STATIC OrbitScene.cpp)
 target_include_directories(kttsp_orbit_scene PRIVATE ../include)
 
 if(KTTSP_ENABLE_ORBIT_EXPORTER)
-    add_executable(kttsp_export_orbits ExportOrbits.cpp ../src/Problem.cpp)
-    target_link_libraries(kttsp_export_orbits PRIVATE kttsp_orbit_scene Keplerian_toolbox::keplerian_toolbox)
+    add_executable(kttsp_export_orbits ExportOrbits.cpp MissionExport.cpp ../src/Problem.cpp)
+    target_link_libraries(kttsp_export_orbits PRIVATE kttsp_orbit_scene solution_evaluator solution_file
+                                                     Keplerian_toolbox::keplerian_toolbox)
     if(WIN32)
         copy_pykep_runtime(kttsp_export_orbits)
     endif()
@@ -13,6 +14,12 @@ if(KTTSP_ENABLE_ORBIT_EXPORTER)
             "-DINSTANCE=${PROJECT_SOURCE_DIR}/data/easy.kttsp"
             "-DSCENE=${CMAKE_CURRENT_BINARY_DIR}/easy-reference-test.orbits"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOrbitExport.cmake")
+        add_test(NAME mission_scene_reference COMMAND "${CMAKE_COMMAND}"
+            "-DEXPORTER=$<TARGET_FILE:kttsp_export_orbits>"
+            "-DINSTANCE=${PROJECT_SOURCE_DIR}/data/easy.kttsp"
+            "-DSOLUTION=${PROJECT_SOURCE_DIR}/tests/fixtures/cpu-easy-fragment-seed7-earliest.sol"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/mission-reference-test"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/TestMissionExport.cmake")
     endif()
 endif()
 
@@ -47,5 +54,10 @@ if(BUILD_TESTING)
     if(KTTSP_ORBIT_TEST_SCENE)
         add_test(NAME opengl_orbit_viewer COMMAND kttsp_orbit_viewer "${KTTSP_ORBIT_TEST_SCENE}" --verify)
         set_tests_properties(opengl_orbit_viewer PROPERTIES LABELS graphics TIMEOUT 20)
+    endif()
+    set(KTTSP_MISSION_TEST_SCENE "" CACHE FILEPATH "Optional exported ESA easy mission scene for graphics CTest")
+    if(KTTSP_MISSION_TEST_SCENE)
+        add_test(NAME opengl_mission_transfers COMMAND kttsp_orbit_viewer "${KTTSP_MISSION_TEST_SCENE}" --verify)
+        set_tests_properties(opengl_mission_transfers PROPERTIES LABELS graphics TIMEOUT 30)
     endif()
 endif()

@@ -3,6 +3,7 @@
 #include "FragmentAssembly.hpp"
 #include "OrbitalDiagnostics.hpp"
 #include "SolutionEvaluator.hpp"
+#include "SolutionFile.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -139,29 +140,9 @@ double seconds(Clock::time_point start, Clock::time_point end = Clock::now())
     return std::chrono::duration<double>(end - start).count();
 }
 
-template <class T>
-void readValues(std::istream &input, std::vector<T> &values, std::size_t count)
-{
-    values.resize(count);
-    for (auto &value : values)
-    {
-        if (!(input >> value)) { throw std::runtime_error("Malformed or truncated schedule"); }
-    }
-}
-
 SolutionEvaluationResult validateFile(const Problem &problem, const fs::path &path)
 {
-    const auto count = problem.tomatoes.size();
-    std::ifstream input(path);
-    input.imbue(std::locale::classic());
-    if (!input) { throw std::runtime_error("Cannot open schedule for validation"); }
-    Solution result;
-    readValues(input, result.departureTimes, count - 1);
-    readValues(input, result.timesOfFlight, count - 1);
-    readValues(input, result.visitingOrder, count);
-    input >> std::ws;
-    if (!input.eof() || input.bad()) { throw std::runtime_error("Unexpected trailing data in schedule"); }
-    return SolutionEvaluator::evaluate(problem, result, DeltaVPolicy::Strict);
+    return SolutionEvaluator::evaluate(problem, readSolutionFile(path, problem.tomatoes.size()), DeltaVPolicy::Strict);
 }
 
 struct PendingExport

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 
 class Problem;
@@ -18,6 +19,16 @@ struct TransferResult
     double deltaVMps; // Positive infinity unless status is Ok.
 };
 
+struct LambertBranch
+{
+    using Vector = std::array<double, 3>;
+    bool clockwise;
+    std::size_t slot;
+    Vector departurePosition, arrivalPosition;
+    Vector departureVelocity, arrivalVelocity;
+    Vector sourceVelocity, destinationVelocity;
+};
+
 class TransferSolver
 {
 public:
@@ -25,6 +36,9 @@ public:
     // Flight time is a positive duration in days. Solution checks route timing.
     static TransferResult evaluate(const Problem &problem, std::size_t source,
                                    std::size_t destination, double departureDays, double flightDays);
+    // Same candidate selection as evaluate. Branch is written only on success.
+    static TransferResult evaluateWithBranch(const Problem &problem, std::size_t source, std::size_t destination,
+                                             double departureDays, double flightDays, LambertBranch &branch);
 };
 
 enum class DeltaVPolicy

@@ -24,6 +24,8 @@ namespace
 using namespace orbit_view;
 constexpr double pi = 3.14159265358979323846;
 constexpr Color coral{0.99f, 0.45f, 0.32f, 1};
+constexpr Color normalArc{0.23f, 0.90f, 0.54f, 0.88f};
+constexpr Color exceptionArc{1.0f, 0.54f, 0.22f, 1.0f};
 
 void require(bool ok, const char *message)
 {
@@ -191,11 +193,44 @@ struct Playback
     }
 };
 
+enum class Visibility { All, Exceptions, Selected };
+
+struct TransferView
+{
+    const Mission *mission = nullptr;
+    Visibility visibility = Visibility::All;
+    std::size_t index = 0;
+
+    const Transfer *selected() const
+    {
+        if (!mission || index >= mission->transfers.size()) { return nullptr; }
+        return &mission->transfers[index];
+    }
+
+    void step(int direction)
+    {
+        if (!selected()) { return; }
+        const auto count = mission->transfers.size();
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            index = (index + (direction > 0 ? 1 : count - 1)) % count;
+            if (visibility != Visibility::Exceptions || selected()->exceptional) { return; }
+        }
+    }
+
+    void show(Visibility next)
+    {
+        visibility = next;
+        if (next == Visibility::Exceptions && selected() && !selected()->exceptional) { step(1); }
+    }
+};
+
 struct Input
 {
     Camera camera;
     Playback time;
     double radius;
+    TransferView transfers;
     double mouseX = 0, mouseY = 0;
 };
 
@@ -237,6 +272,19 @@ void bindControls(GLFWwindow *window, Input &input)
         case GLFW_KEY_HOME: i.time.reset(); break;
         case GLFW_KEY_EQUAL: case GLFW_KEY_KP_ADD: i.time.changeSpeed(2.0); break;
         case GLFW_KEY_MINUS: case GLFW_KEY_KP_SUBTRACT: i.time.changeSpeed(0.5); break;
+        case GLFW_KEY_1: i.transfers.show(Visibility::All); break;
+        case GLFW_KEY_2: i.transfers.show(Visibility::Exceptions); break;
+        case GLFW_KEY_3: i.transfers.show(Visibility::Selected); break;
+        case GLFW_KEY_LEFT: i.transfers.step(-1); break;
+        case GLFW_KEY_RIGHT: i.transfers.step(1); break;
+        case GLFW_KEY_D:
+        case GLFW_KEY_A:
+            if (const auto *leg = i.transfers.selected())
+            {
+                i.time.day = key == GLFW_KEY_D ? leg->departureDay : leg->arrivalDay;
+                i.time.playing = false;
+            }
+            break;
         }
     });
 }
@@ -267,7 +315,8 @@ public:
             count_.push_back(static_cast<GLsizei>(orbit.samples.size()));
             const auto &p = orbit.samples.front().position;
             const double shell = std::hypot(p[0], p[1], p[2]) / metersPerUnit;
-            const Color color = shell < 6 ? Color{0.30f,0.76f,0.85f,0.55f}
+            const Color color = scene.mission ? Color{0.33f,0.51f,0.72f,0.27f}
+                              : shell < 6 ? Color{0.30f,0.76f,0.85f,0.55f}
                               : shell < 10 ? Color{0.47f,0.60f,0.95f,0.44f}
                                            : Color{0.31f,0.57f,0.73f,0.35f};
             for (const auto &sample : orbit.samples)
@@ -277,8 +326,29 @@ public:
                 lines.push_back(vertexAt(p, color));
             }
         }
-        require(std::isfinite(radius) && radius <= 1e9, "Scene is outside the renderable scale");
         orbits_.upload(lines, GL_STATIC_DRAW);
+        if (scene.mission)
+        {
+            lines.clear();
+            for (const auto &leg : scene.mission->transfers)
+            {
+                arcFirst_.push_back(static_cast<GLint>(lines.size()));
+                arcCount_.push_back(static_cast<GLsizei>(leg.samples.size()));
+                if (leg.exceptional)
+                {
+                    exceptionFirst_.push_back(arcFirst_.back());
+                    exceptionCount_.push_back(arcCount_.back());
+                }
+                for (const auto &sample : leg.samples)
+                {
+                    const auto &p = sample.position;
+                    radius = std::max(radius, std::hypot(p[0], p[1], p[2]) / metersPerUnit);
+                    lines.push_back(vertexAt(p, leg.exceptional ? exceptionArc : normalArc));
+                }
+            }
+            arcs_.upload(lines, GL_STATIC_DRAW);
+        }
+        require(std::isfinite(radius) && radius <= 1e9, "Scene is outside the renderable scale");
         std::vector<Vertex> sphere;
         const auto point = [](int i, int j)
         {
@@ -307,8 +377,10 @@ public:
     }
     ~Renderer() { glDeleteProgram(program_); }
 
-    void frame(int width, int height, const Camera &camera, const Playback &time)
+    void frame(int width, int height, const Input &input)
     {
+        const auto &camera = input.camera;
+        const auto &time = input.time;
         glViewport(0, 0, width, height);
         glEnable(GL_DEPTH_TEST);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -331,26 +403,62 @@ public:
         glUniform1i(mode_, 1);
         glBindVertexArray(orbits_.vao);
         glMultiDrawArrays(GL_LINE_LOOP, first_.data(), count_.data(), static_cast<GLsizei>(count_.size()));
+        drawArcs(input.transfers);
         glDepthMask(GL_TRUE);
 
         markers_.clear();
         for (const auto &orbit : scene_.orbits)
         {
-            markers_.push_back(vertexAt(positionAt(orbit, time.day - time.start), coral));
+            markers_.push_back(vertexAt(positionAt(orbit, time.day - time.start),
+                                        scene_.mission ? Color{0.55f,0.69f,0.83f,0.60f} : coral));
+        }
+        if (input.transfers.visibility == Visibility::Selected)
+        {
+            if (const auto *leg = input.transfers.selected())
+            {
+                markers_.push_back(vertexAt(leg->samples.front().position, {0.94f,0.96f,0.92f,1}));
+                markers_.push_back(vertexAt(leg->samples.back().position, leg->exceptional ? exceptionArc : normalArc));
+            }
         }
         glUniform1i(mode_, 2);
         tomatoes_.upload(markers_, GL_STREAM_DRAW);
         tomatoes_.draw(GL_POINTS, markers_.size());
 
-        if (width >= 460 && height >= 320) { drawHud(width, height, time); }
+        if (width >= 460 && height >= 320) { drawHud(width, height, input); }
     }
 
     double radius = moonRadiusMeters / metersPerUnit;
     std::size_t visibleOrbitCount() const { return count_.size(); }
+    std::size_t visibleArcCount(const TransferView &view) const
+    {
+        if (view.visibility == Visibility::Selected) { return view.selected() ? 1 : 0; }
+        return view.visibility == Visibility::Exceptions ? exceptionCount_.size() : arcCount_.size();
+    }
 
 private:
-    void drawHud(int width, int height, const Playback &time)
+    void drawArcs(const TransferView &view) const
     {
+        if (arcCount_.empty()) { return; }
+        glBindVertexArray(arcs_.vao);
+        if (view.visibility == Visibility::Selected)
+        {
+            glDrawArrays(GL_LINE_STRIP, arcFirst_.at(view.index), arcCount_.at(view.index));
+        }
+        else
+        {
+            const auto &first = view.visibility == Visibility::Exceptions ? exceptionFirst_ : arcFirst_;
+            const auto &count = view.visibility == Visibility::Exceptions ? exceptionCount_ : arcCount_;
+            if (!count.empty())
+            {
+                glMultiDrawArrays(GL_LINE_STRIP, first.data(), count.data(), static_cast<GLsizei>(count.size()));
+            }
+        }
+    }
+
+    void drawHud(int width, int height, const Input &input)
+    {
+        const auto &time = input.time;
+        const auto &view = input.transfers;
         Hud hud(width, height);
         const Color pale{0.84f,0.92f,0.96f,1}, muted{0.55f,0.72f,0.81f,1}, panel{0.025f,0.055f,0.091f,0.96f};
         hud.box(22, 22, 298, 113, panel);
@@ -359,9 +467,32 @@ private:
         hud.text(37, 63, 2, "DAY " + decimal(time.day), pale);
         hud.text(37, 86, 1.5f, std::to_string(scene_.orbits.size()) + " TOMATOES / MJD2000", muted);
         hud.text(37, 110, 1.4f, std::string(time.playing ? "PLAYING" : "PAUSED") + " / " + decimal(time.speed) + " DAYS/S", coral);
-        hud.box(22, height - 68.0f, 403, 46, panel);
-        hud.text(35, height - 59.0f, 1.2f, "LEFT DRAG ORBIT   RIGHT DRAG PAN   SCROLL ZOOM", pale);
-        hud.text(35, height - 41.0f, 1.2f, "R CAMERA   SPACE PLAY/PAUSE   HOME TIME   +/- SPEED", muted);
+        const float bottom = scene_.mission ? height - 102.0f : height - 68.0f;
+        hud.box(22, bottom, 403, scene_.mission ? 80.0f : 46.0f, panel);
+        hud.text(35, bottom + 9, 1.2f, "LEFT DRAG ORBIT   RIGHT DRAG PAN   SCROLL ZOOM", pale);
+        hud.text(35, bottom + 27, 1.2f, "R CAMERA   SPACE PLAY/PAUSE   HOME TIME   +/- SPEED", muted);
+        if (scene_.mission)
+        {
+            hud.text(35, bottom + 45, 1.2f, "1 ALL   2 EXCEPTIONS   3 SELECTED", pale);
+            hud.text(35, bottom + 63, 1.2f, "ARROWS SELECT   D DEPARTURE   A ARRIVAL", muted);
+            const float x = width - 318.0f;
+            hud.box(x, 22, 296, 172, panel);
+            const char *filter = view.visibility == Visibility::All ? "ALL" :
+                                 view.visibility == Visibility::Exceptions ? "EXCEPTIONS" : "SELECTED";
+            hud.text(x+14, 35, 1.5f, std::string(filter) + " / " + std::to_string(visibleArcCount(view)) + " ARCS", pale);
+            if (const auto *leg = view.selected())
+            {
+                const Color color = leg->exceptional ? exceptionArc : normalArc;
+                hud.text(x+14, 57, 1.6f, "LEG " + std::to_string(view.index+1) + " / " +
+                         (leg->exceptional ? "EXCEPTION" : "NORMAL"), color);
+                hud.text(x+14, 80, 1.4f, "FROM " + std::to_string(leg->source) + " TO " + std::to_string(leg->destination), pale);
+                hud.text(x+14, 99, 1.4f, "DEPART DAY " + decimal(leg->departureDay), muted);
+                hud.text(x+14, 118, 1.4f, "ARRIVE DAY " + decimal(leg->arrivalDay), muted);
+                hud.text(x+14, 137, 1.4f, "FLIGHT " + decimal(leg->flightDays) + " DAYS", muted);
+                hud.text(x+14, 157, 1.5f, "DELTA-V " + decimal(leg->deltaVMps) + " M/S", color);
+            }
+            else { hud.text(x+14, 57, 1.5f, "NO TRANSFERS", muted); }
+        }
         glDisable(GL_DEPTH_TEST);
         glUniform1i(mode_, 3);
         overlay_.upload(hud.vertices(), GL_STREAM_DRAW);
@@ -370,11 +501,13 @@ private:
 
     const Scene &scene_;
     const GLuint program_;
-    Mesh moon_, orbits_, tomatoes_, overlay_;
+    Mesh moon_, orbits_, arcs_, tomatoes_, overlay_;
     GLint mode_ = -1;
     std::size_t moonVertices_ = 0;
     std::vector<GLint> first_;
     std::vector<GLsizei> count_;
+    std::vector<GLint> arcFirst_, exceptionFirst_;
+    std::vector<GLsizei> arcCount_, exceptionCount_;
     std::vector<Vertex> markers_;
 };
 
@@ -384,6 +517,19 @@ std::vector<unsigned char> readPixels(int width, int height, int y = 0)
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, y, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
     return pixels;
+}
+
+bool containsArcColor(const std::vector<unsigned char> &pixels, bool exceptional)
+{
+    for (std::size_t i = 0; i < pixels.size(); i += 3)
+    {
+        const int r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+        if (exceptional ? (r > 130 && r > g + 35 && g > b + 20) : (g > 105 && g > r + 40 && g > b + 25))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void capture(const std::filesystem::path &path, int width, int height)
@@ -411,7 +557,7 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
     require(width > 0 && height > 0, "Verification requires a drawable framebuffer");
     const auto renderMiddle = [&]()
     {
-        renderer.frame(width, height, input.camera, input.time);
+        renderer.frame(width, height, input);
         return readPixels(width, height / 2, height / 4);
     };
     auto &time = input.time;
@@ -439,6 +585,39 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
     require(renderMiddle() != panned, "Zoom did not change the view");
     input.camera = {};
     require(renderMiddle() == initial, "Camera reset did not restore the view");
+    auto &view = input.transfers;
+    if (view.mission && view.selected())
+    {
+        const auto total = view.mission->transfers.size();
+        const auto exceptions = std::count_if(view.mission->transfers.begin(), view.mission->transfers.end(),
+                                            [](const auto &leg) { return leg.exceptional; });
+        require(renderer.visibleArcCount(view) == total, "All-transfers mode changed the arc count");
+        const auto all = renderMiddle();
+        view.show(Visibility::Exceptions);
+        require(renderer.visibleArcCount(view) == static_cast<std::size_t>(exceptions), "Exception filter failed");
+        const auto onlyExceptions = renderMiddle();
+        require(exceptions == static_cast<std::ptrdiff_t>(total) || all != onlyExceptions, "Exception filter did not change the view");
+        if (exceptions != 0)
+        {
+            require(view.selected()->exceptional && containsArcColor(onlyExceptions, true) &&
+                    !containsArcColor(onlyExceptions, false), "Exception-only frame did not isolate orange arcs");
+        }
+        view.show(Visibility::Selected);
+        require(renderer.visibleArcCount(view) == 1 && containsArcColor(renderMiddle(), view.selected()->exceptional),
+                "Individual transfer is missing its expected color");
+        const auto first = view.index;
+        view.step(1);
+        require(view.index == (first + 1) % total, "Transfer selection did not advance");
+        if (const auto normal = std::find_if(view.mission->transfers.begin(), view.mission->transfers.end(),
+                                           [](const auto &leg) { return !leg.exceptional; });
+            normal != view.mission->transfers.end())
+        {
+            view.index = static_cast<std::size_t>(normal - view.mission->transfers.begin());
+            require(containsArcColor(renderMiddle(), false), "Normal individual transfer was not rendered in green");
+        }
+        view = {view.mission};
+        std::cout << "PASS " << total << " arcs, " << exceptions << " orange exceptions, and individual selection\n";
+    }
     glfwSwapBuffers(window);
 
     const int oldWidth = width, oldHeight = height;
@@ -450,7 +629,7 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
         glfwGetFramebufferSize(window, &width, &height);
     } while (width * oldHeight == height * oldWidth && glfwGetTime() < timeout);
     require(width > 0 && height > 0 && width * oldHeight != height * oldWidth, "Window resize did not change aspect");
-    renderer.frame(width, height, input.camera, input.time);
+    renderer.frame(width, height, input);
     GLint viewport[4]{};
     glGetIntegerv(GL_VIEWPORT, viewport);
     require(viewport[2] == width && viewport[3] == height && glGetError() == GL_NO_ERROR, "Resize or OpenGL error");
@@ -465,6 +644,8 @@ struct Options
     bool verify = false;
     int frames = 0;
     double day, zoom = 1.0;
+    Visibility visibility = Visibility::All;
+    std::size_t leg = 1;
     std::filesystem::path screenshot;
 };
 
@@ -491,11 +672,23 @@ Options options(int argc, char **argv, const Scene &scene)
         else if (flag == "--zoom") { o.zoom = number<double>(argv[i+1]); }
         else if (flag == "--capture") { o.screenshot = argv[i+1]; }
         else if (flag == "--benchmark") { o.frames = number<int>(argv[i+1]); }
+        else if (flag == "--leg") { o.leg = number<std::size_t>(argv[i+1]); }
+        else if (flag == "--transfers")
+        {
+            const std::string_view filter = argv[i+1];
+            if (filter == "all") { o.visibility = Visibility::All; }
+            else if (filter == "exceptions") { o.visibility = Visibility::Exceptions; }
+            else if (filter == "selected") { o.visibility = Visibility::Selected; }
+            else { throw std::invalid_argument("Expected --transfers all|exceptions|selected"); }
+        }
         else { throw std::runtime_error("Unknown viewer option"); }
     }
     require(o.day >= scene.startDay && o.day <= scene.endDay && o.zoom >= 0.15 && o.zoom <= 12 &&
             o.frames >= 0 && o.frames <= 10000 && (o.frames == 0 || o.screenshot.empty()),
             "Invalid day, zoom, or benchmark/capture combination");
+    const auto count = scene.mission ? scene.mission->transfers.size() : 0;
+    require(o.leg > 0 && o.leg <= std::max<std::size_t>(1, count) &&
+            (count != 0 || o.visibility == Visibility::All), "Invalid leg or transfer filter for this scene");
     return o;
 }
 
@@ -513,7 +706,8 @@ int run(const Scene &scene, const Options &options)
     glfwWindowHint(GLFW_DEPTH_BITS, 24);
     glfwWindowHint(GLFW_SAMPLES, 4);
     const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-        glfwCreateWindow(1200, 800, "KTTSP - Moon and Tomato Orbits", nullptr, nullptr), glfwDestroyWindow);
+        glfwCreateWindow(1200, 800, scene.mission ? "KTTSP - Mission Transfers" : "KTTSP - Moon and Tomato Orbits",
+                         nullptr, nullptr), glfwDestroyWindow);
     require(window != nullptr, "Could not create the OpenGL window");
     glfwMakeContextCurrent(window.get());
     require(gladLoadGL(glfwGetProcAddress) && GLAD_GL_VERSION_3_3, "Could not load OpenGL 3.3");
@@ -522,18 +716,21 @@ int run(const Scene &scene, const Options &options)
               << " | " << glGetString(GL_RENDERER) << "\nLoaded " << scene.orbits.size() << " tomato orbits\n";
 
     Renderer renderer(scene);
-    Input input{{}, {scene.startDay, scene.endDay, options.day}, renderer.radius};
+    Input input{{}, {scene.startDay, scene.endDay, options.day}, renderer.radius,
+                {scene.mission ? &*scene.mission : nullptr, Visibility::All, options.leg - 1}};
     input.camera.zoom = options.zoom;
     if (options.verify) { verify(window.get(), renderer, input); return 0; }
+    input.transfers.show(options.visibility);
     bindControls(window.get(), input);
-    glfwSetWindowSizeLimits(window.get(), 460, 320, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    glfwSetWindowSizeLimits(window.get(), scene.mission ? 660 : 460, scene.mission ? 420 : 320,
+                            GLFW_DONT_CARE, GLFW_DONT_CARE);
     if (!options.screenshot.empty())
     {
         input.time.playing = false;
         int width, height;
         glfwGetFramebufferSize(window.get(), &width, &height);
         require(width > 0 && height > 0, "Capture requires a drawable framebuffer");
-        renderer.frame(width, height, input.camera, input.time);
+        renderer.frame(width, height, input);
         capture(options.screenshot, width, height);
         require(glGetError() == GL_NO_ERROR, "OpenGL capture failed");
         glfwSwapBuffers(window.get());
@@ -554,7 +751,7 @@ int run(const Scene &scene, const Options &options)
         int width, height;
         glfwGetFramebufferSize(window.get(), &width, &height);
         if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.1); continue; }
-        renderer.frame(width, height, input.camera, input.time);
+        renderer.frame(width, height, input);
         if (options.frames) { glFinish(); }
         glfwSwapBuffers(window.get());
         if (!options.frames) { continue; }
@@ -578,7 +775,8 @@ int main(int argc, char **argv)
 {
     try
     {
-        require(argc >= 2, "Usage: kttsp_orbit_viewer SCENE [--verify | --benchmark FRAMES | --capture FILE.ppm] [--day DAY] [--zoom FACTOR]");
+        require(argc >= 2, "Usage: kttsp_orbit_viewer SCENE [--verify | --benchmark FRAMES | --capture FILE.ppm]\n"
+                           "       [--day DAY] [--zoom FACTOR] [--transfers all|exceptions|selected] [--leg ONE_BASED]");
         const auto scene = readScene(argv[1]);
         return run(scene, options(argc, argv, scene));
     }

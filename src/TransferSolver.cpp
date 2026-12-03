@@ -49,10 +49,9 @@ double distance(const array3D &a, const array3D &b)
     const double z = a[2] - b[2];
     return std::sqrt(x * x + y * y + z * z);
 }
-}
-
-TransferResult TransferSolver::evaluate(const Problem &problem, std::size_t source,
-                                        std::size_t destination, double departureDays, double flightDays)
+template<bool recordBranch>
+TransferResult evaluateTransfer(const Problem &problem, std::size_t source, std::size_t destination,
+                                double departureDays, double flightDays, LambertBranch *details)
 {
     auto *const diagnostics = OrbitalDiagnostics::active;
     if (diagnostics) { diagnostics->query(source, destination, departureDays, flightDays); }
@@ -144,6 +143,12 @@ TransferResult TransferSolver::evaluate(const Problem &problem, std::size_t sour
                 if (std::isfinite(deltaV) && deltaV < best)
                 {
                     best = deltaV;
+                    if constexpr (recordBranch)
+                    {
+                        const auto vector = [](const array3D &a) { return LambertBranch::Vector{a[0], a[1], a[2]}; };
+                        *details = {clockwise != 0, branch, vector(rFrom), vector(rTo),
+                                    vector(launch[branch]), vector(arrival[branch]), vector(vFrom), vector(vTo)};
+                    }
                 }
             }
         }
@@ -153,6 +158,19 @@ TransferResult TransferSolver::evaluate(const Problem &problem, std::size_t sour
         }
     }
     return {std::isfinite(best) ? TransferStatus::Ok : TransferStatus::NoFiniteCandidate, best};
+}
+}
+
+TransferResult TransferSolver::evaluate(const Problem &problem, std::size_t source,
+                                        std::size_t destination, double departureDays, double flightDays)
+{
+    return evaluateTransfer<false>(problem, source, destination, departureDays, flightDays, nullptr);
+}
+
+TransferResult TransferSolver::evaluateWithBranch(const Problem &problem, std::size_t source, std::size_t destination,
+                                                  double departureDays, double flightDays, LambertBranch &branch)
+{
+    return evaluateTransfer<true>(problem, source, destination, departureDays, flightDays, &branch);
 }
 
 DeltaVClassification classifyDeltaV(const Problem &problem, double deltaVMps, DeltaVPolicy policy)

@@ -46,7 +46,7 @@ Use a fresh output filename for exports and captures. The generated scene is abo
 | + / − | Double or halve playback speed |
 | Esc | Close |
 
-The initial speed is 0.025 simulated days per real second. The readout displays the simulation day, tomato count, speed and playback status. At the deadline playback pauses at the final epoch. The viewer draws dataset orbits and body positions. Spacecraft transfers belong to Phase 9C.
+The initial speed is 0.025 simulated days per real second. The readout displays the simulation day, tomato count, speed and playback status. At the deadline playback pauses at the final epoch. The orbit-only file remains supported. Phase 9C adds a versioned mission export and static spacecraft transfer arcs. [Mission transfers and controls](opengl-transfers.md)
 
 ## Verification and captures
 

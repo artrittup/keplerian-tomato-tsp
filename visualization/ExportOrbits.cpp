@@ -1,6 +1,8 @@
+#include "MissionExport.hpp"
 #include "OrbitScene.hpp"
 #include "OrbitalPropagation.hpp"
 #include "Problem.hpp"
+#include "SolutionFile.hpp"
 
 #include <keplerian_toolbox/planet/keplerian.hpp>
 
@@ -118,17 +120,43 @@ int main(int argc, char **argv)
 {
     try
     {
-        if (argc != 4) { throw std::invalid_argument("Usage: kttsp_export_orbits export|verify INSTANCE SCENE"); }
+        const std::string_view mode = argc > 1 ? argv[1] : "";
+        const bool mission = mode == "export-mission" || mode == "verify-mission";
+        if (argc != (mission ? 5 : 4))
+        {
+            throw std::invalid_argument("Usage: kttsp_export_orbits export|verify INSTANCE SCENE\n"
+                                        "       kttsp_export_orbits export-mission|verify-mission INSTANCE SOLUTION SCENE");
+        }
         Problem problem;
         if (!problem.loadFromFile(argv[2])) { return 1; }
-        const std::string_view mode = argv[1];
         if (mode == "export")
         {
             writeScene(argv[3], exportScene(problem));
             std::cout << "Exported " << problem.tomatoes.size() << " tomato orbits\n";
         }
         else if (mode == "verify") { verifyScene(problem, readScene(argv[3])); }
-        else { throw std::invalid_argument("Expected export or verify"); }
+        else if (mission)
+        {
+            auto reference = reconstructMission(problem, readSolutionFile(argv[3], problem.tomatoes.size()));
+            if (mode == "export-mission")
+            {
+                auto scene = exportScene(problem);
+                scene.mission = std::move(reference);
+                verifyMissionMarkers(scene);
+                writeScene(argv[4], scene);
+                reportMission(*scene.mission, false);
+            }
+            else
+            {
+                const auto scene = readScene(argv[4]);
+                if (!scene.mission) { throw std::runtime_error("Expected a mission scene"); }
+                verifyMission(reference, *scene.mission);
+                verifyScene(problem, scene);
+                verifyMissionMarkers(scene);
+                reportMission(*scene.mission, true);
+            }
+        }
+        else { throw std::invalid_argument("Expected export, verify, export-mission or verify-mission"); }
     }
     catch (const std::exception &error)
     {
