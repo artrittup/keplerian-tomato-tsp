@@ -114,9 +114,9 @@ void appendDifficult(Workload &work)
 void appendTrace(Workload &work, std::istream &input, std::size_t stride, std::size_t tomatoCount)
 {
     TransferTraceReader trace(input);
-    std::vector<TransferQuery> buffer(4096);
-    std::deque<TransferQuery> tail;
-    const auto appendEndpoints = [&](const TransferQuery &query)
+    std::vector<TransferBatchQuery> buffer(4096);
+    std::deque<TransferBatchQuery> tail;
+    const auto appendEndpoints = [&](const TransferBatchQuery &query)
     {
         if (query.source >= tomatoCount || query.destination >= tomatoCount ||
             !std::isfinite(query.departureDays) || !std::isfinite(query.flightDays) || query.flightDays <= 0 ||

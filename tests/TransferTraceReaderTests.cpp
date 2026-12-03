@@ -38,7 +38,7 @@ void bitPatterns()
     data.append(first, sizeof(first) - 1).append(second, sizeof(second) - 1).append(first, sizeof(first) - 1);
     std::istringstream input(data);
     TransferTraceReader reader(input);
-    std::array<TransferQuery, 4> output{};
+    std::array<TransferBatchQuery, 4> output{};
     output.back().source = 42;
     require(reader.read(nullptr, 0) == 0, "Zero-capacity read must return zero");
     require(reader.read(output.data(), 1) == 1 && reader.read(output.data() + 1, 3) == 2,
@@ -64,7 +64,7 @@ void blockBoundary()
     std::istringstream input(data);
     input.exceptions(std::ios::failbit | std::ios::badbit);
     TransferTraceReader reader(input);
-    std::vector<TransferQuery> output(2048);
+    std::vector<TransferBatchQuery> output(2048);
     require(reader.read(output.data(), output.size()) == 1025, "Reader lost a record crossing blocks");
     require(output[1023].source == 0x12345678 && output[1024].destination == 0x00102030,
             "Unexpected ordering across blocks");
@@ -88,7 +88,7 @@ void truncated()
     data.append(first, sizeof(first) - 1).append(second, sizeof(second) - 2);
     std::istringstream input(data);
     TransferTraceReader reader(input);
-    TransferQuery output{};
+    TransferBatchQuery output{};
     require(reader.read(&output, 1) == 1, "Complete first record should be readable");
     bool rejected = false;
     try { reader.read(&output, 1); }
@@ -100,7 +100,7 @@ void emptyAndIoFailure()
 {
     std::istringstream input(magic);
     TransferTraceReader reader(input);
-    TransferQuery output{};
+    TransferBatchQuery output{};
     require(reader.read(&output, 1) == 0, "A header-only trace must be valid");
     input.setstate(std::ios::badbit);
     bool rejected = false;

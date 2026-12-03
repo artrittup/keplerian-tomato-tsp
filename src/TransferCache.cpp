@@ -3,6 +3,8 @@
 #include "TransferKey.hpp"
 
 #include <cmath>
+#include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 std::size_t TransferCache::KeyHash::operator()(const Key &key) const noexcept
@@ -38,8 +40,48 @@ std::optional<TransferResult> TransferCache::evaluate(const TransferQuery &query
     return std::visit([&](auto &index) { return evaluateIndexed(query, maxSolverCalls, index); }, index_);
 }
 
+std::optional<TransferResult> TransferCache::evaluatePrepared(const TransferQuery &query, std::size_t maxSolverCalls,
+                                                              const TransferResult &result)
+{
+    return std::visit([&](auto &index) { return evaluateIndexed(query, maxSolverCalls, index, &result); }, index_);
+}
+
+bool TransferCache::evaluateIndependent(const TransferBatchEvaluator &backend,
+                                         const std::vector<TransferBatchQuery> &queries,
+                                         std::vector<TransferResult> &results, std::size_t maxSolverCalls)
+{
+    if (counts_.solverCalls > maxSolverCalls || queries.size() > maxSolverCalls - counts_.solverCalls) { return false; }
+    std::unordered_set<Key, KeyHash> planned;
+    planned.reserve(queries.size());
+    const auto uniqueMisses = std::visit([&](const auto &index)
+    {
+        for (const auto &q : queries)
+        {
+            if (!std::isfinite(q.departureDays) || !std::isfinite(q.flightDays)) { return false; }
+            const Key key{q.source, q.destination, transfer_detail::timeBits(q.departureDays),
+                         transfer_detail::timeBits(q.flightDays)};
+            if (index.find(key) != index.end() || !planned.insert(key).second) { return false; }
+        }
+        return true;
+    }, index_);
+    if (!uniqueMisses) { return false; }
+    results.resize(queries.size());
+    const auto progress = backend.evaluate(queries.data(), results.data(), queries.size(), queries.size());
+    if (progress.completed != queries.size() || progress.orbitalCalls != queries.size())
+    {
+        throw std::runtime_error("Independent transfer batch did not return the required results");
+    }
+    for (std::size_t i = 0; i < queries.size(); ++i)
+    {
+        const auto &q = queries[i];
+        evaluatePrepared({q.source, q.destination, q.departureDays, q.flightDays}, maxSolverCalls, results[i]);
+    }
+    return true;
+}
+
 template <class Lookup>
-std::optional<TransferResult> TransferCache::evaluateIndexed(const TransferQuery &query, std::size_t maxSolverCalls, Lookup &index)
+std::optional<TransferResult> TransferCache::evaluateIndexed(const TransferQuery &query, std::size_t maxSolverCalls,
+                                                             Lookup &index, const TransferResult *prepared)
 {
     OrbitalTimer bookkeeping(OrbitalDiagnostics::active, OrbitalMetric::Cache);
     if (!std::isfinite(query.departureDays) || !std::isfinite(query.flightDays))
@@ -66,8 +108,12 @@ std::optional<TransferResult> TransferCache::evaluateIndexed(const TransferQuery
     }
     ++counts_.solverCalls;
     bookkeeping.pause();
-    const auto result = TransferSolver::evaluate(problem_, query.source, query.destination,
-                                                  query.departureDays, query.flightDays);
+    if (prepared && OrbitalDiagnostics::active)
+    {
+        OrbitalDiagnostics::active->query(query.source, query.destination, query.departureDays, query.flightDays);
+    }
+    const auto result = prepared ? *prepared : TransferSolver::evaluate(problem_, query.source, query.destination,
+                                                                        query.departureDays, query.flightDays);
     bookkeeping.resume();
     if (capacity_ == 0)
     {

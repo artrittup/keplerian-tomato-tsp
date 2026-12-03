@@ -20,7 +20,7 @@ public:
     ~Batch();
 
     // A single synchronous caller on the construction device. Over-budget slots stay untouched.
-    TransferBatchProgress evaluate(const TransferQuery *queries, Summary *results, std::size_t count,
+    TransferBatchProgress evaluate(const TransferBatchQuery *queries, Summary *results, std::size_t count,
                                    std::size_t callAllowance, Times *times = nullptr);
 private:
     struct Impl;

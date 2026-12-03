@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <istream>
+#include <stdexcept>
 #include <random>
 #include <set>
 #include <string>
@@ -55,9 +56,10 @@ class LegDiscovery
 public:
     LegDiscovery(TransferCache &cache, const FixedOrderConfig &config, std::mt19937_64 &random,
                   std::size_t source, std::size_t destination, FixedOrderLegCoverage &coverage,
-                  std::vector<TransferOpportunity> &edges)
+                  std::vector<TransferOpportunity> &edges, const TransferBatchEvaluator *backend,
+                  std::size_t batchCapacity)
         : cache_(cache), config_(config), random_(random), source_(source), destination_(destination),
-          coverage_(coverage), edges_(edges)
+          coverage_(coverage), edges_(edges), backend_(backend), batchCapacity_(batchCapacity)
     {
     }
 
@@ -103,39 +105,84 @@ private:
         edges_.push_back(edge);
     }
 
+    std::optional<TransferQuery> propose(TimingBand band, std::size_t proposal)
+    {
+        const double departure = std::min(band.end, band.begin + unit() * (band.end - band.begin));
+        const double available = band.deadline - departure;
+        if (departure + band.minimumFlight > band.deadline) { return std::nullopt; }
+        const double preferred = proposal % 4 == 3 ? available
+            : config_.flightScaleDays * (proposal % 4 == 2 ? 4.0 : 1.0);
+        const double upper = std::max(band.minimumFlight, std::min(available, preferred));
+        double flight = std::min(upper, band.minimumFlight + unit() * (upper - band.minimumFlight));
+        if (departure + flight > band.deadline) { flight = std::nextafter(flight, band.minimumFlight); }
+        if (departure + flight > band.deadline) { return std::nullopt; }
+        return TransferQuery{source_, destination_, departure, flight};
+    }
+
+    void accept(const TransferQuery &query, TransferResult transfer, std::optional<TransferQuery> &guide, double &best)
+    {
+        if (transfer.status != TransferStatus::Ok)
+        {
+            ++coverage_.solverFailures;
+            return;
+        }
+        keepCost(transfer.deltaVMps);
+        if (transfer.deltaVMps < best)
+        {
+            best = transfer.deltaVMps;
+            guide = query;
+        }
+        const auto cls = classifyDeltaV(cache_.problem(), transfer.deltaVMps, policy);
+        if (cls != DeltaVClassification::Infeasible)
+        {
+            keep({query, query.departureDays + query.flightDays, transfer.deltaVMps, cls});
+        }
+    }
+
     void broad(TimingBand band, std::size_t attempts, std::size_t limit,
                std::size_t &proposal, std::optional<TransferQuery> &guide, double &best)
     {
+        if (backend_ && attempts >= backend_->minimumPreferredBatch())
+        {
+            broadBatched(band, attempts, limit, proposal, guide, best);
+            return;
+        }
         for (std::size_t i = 0; i < attempts && cache_.stats().solverCalls < limit; ++i, ++proposal)
         {
-            const double departure = std::min(band.end, band.begin + unit() * (band.end - band.begin));
-            const double available = band.deadline - departure;
-            if (departure + band.minimumFlight > band.deadline) { continue; }
-            const double preferred = proposal % 4 == 3 ? available
-                : config_.flightScaleDays * (proposal % 4 == 2 ? 4.0 : 1.0);
-            const double upper = std::max(band.minimumFlight, std::min(available, preferred));
-            double flight = std::min(upper, band.minimumFlight + unit() * (upper - band.minimumFlight));
-            if (departure + flight > band.deadline) { flight = std::nextafter(flight, band.minimumFlight); }
-            if (departure + flight > band.deadline) { continue; }
-
-            const TransferQuery query{source_, destination_, departure, flight};
-            const auto result = cache_.evaluate(query, limit);
+            const auto query = propose(band, proposal);
+            if (!query) { continue; }
+            const auto result = cache_.evaluate(*query, limit);
             if (!result) { break; }
-            if (result->status != TransferStatus::Ok)
+            accept(*query, *result, guide, best);
+        }
+    }
+
+    void broadBatched(TimingBand band, std::size_t attempts, std::size_t limit,
+                      std::size_t &proposal, std::optional<TransferQuery> &guide, double &best)
+    {
+        while (attempts != 0 && cache_.stats().solverCalls < limit)
+        {
+            // One attempt costs at most one call. This many proposals will be visited even if all miss.
+            const auto count = std::min({attempts, limit - cache_.stats().solverCalls, batchCapacity_});
+            queries_.clear();
+            for (std::size_t i = 0; i < count; ++i, ++proposal)
             {
-                ++coverage_.solverFailures;
-                continue;
+                if (const auto q = propose(band, proposal))
+                {
+                    queries_.push_back({static_cast<std::uint32_t>(q->source), static_cast<std::uint32_t>(q->destination),
+                                        q->departureDays, q->flightDays});
+                }
             }
-            keepCost(result->deltaVMps);
-            if (result->deltaVMps < best)
+            attempts -= count;
+            if (queries_.empty()) { continue; }
+            const bool dispatched = cache_.evaluateIndependent(*backend_, queries_, results_, limit);
+            for (std::size_t i = 0; i < queries_.size(); ++i)
             {
-                best = result->deltaVMps;
-                guide = query;
-            }
-            const auto cls = classifyDeltaV(cache_.problem(), result->deltaVMps, policy);
-            if (cls != DeltaVClassification::Infeasible)
-            {
-                keep({query, departure + flight, result->deltaVMps, cls});
+                const auto &q = queries_[i];
+                const TransferQuery query{q.source, q.destination, q.departureDays, q.flightDays};
+                const auto result = dispatched ? std::optional<TransferResult>(results_[i]) : cache_.evaluate(query, limit);
+                if (!result) { throw std::logic_error("Guaranteed broad scheduling query exceeded its call budget"); }
+                accept(query, *result, guide, best);
             }
         }
     }
@@ -182,6 +229,10 @@ private:
     FixedOrderLegCoverage &coverage_;
     std::vector<TransferOpportunity> &edges_;
     std::set<std::pair<std::uint64_t, std::uint64_t>> seen_;
+    const TransferBatchEvaluator *backend_;
+    std::size_t batchCapacity_;
+    std::vector<TransferBatchQuery> queries_;
+    std::vector<TransferResult> results_;
 };
 
 struct Label
@@ -312,10 +363,13 @@ FixedOrderOutcome fixed_order_detail::decode(const TransferTable &table, double 
 }
 
 FixedOrderExperiment FixedOrderScheduler::compare(const Problem &problem, const std::vector<int> &order,
-                                                   const FixedOrderConfig &config)
+                                                   const FixedOrderConfig &config, const TransferBatchEvaluator *backend,
+                                                   std::size_t batchCapacity)
 {
     FixedOrderExperiment result;
     if (!validOrder(order, problem.tomatoes.size()) || !validConfig(problem, config)) { return result; }
+    if (backend && batchCapacity == 0) { throw std::invalid_argument("Scheduler batch capacity must be positive"); }
+    if (problem.tomatoes.size() > std::numeric_limits<std::uint32_t>::max()) { backend = nullptr; }
     const auto legs = order.size() - 1;
     if (legs != 0 && config.maxOrbitalCalls <= legs)
     {
@@ -341,7 +395,7 @@ FixedOrderExperiment FixedOrderScheduler::compare(const Problem &problem, const 
         const double deadline = problem.maxTotalTime - static_cast<double>(legs - i - 1) * problem.minTimeOfFlight;
         const double last = std::max(opening, deadline - positiveMinimum);
         LegDiscovery(cache, config, random, static_cast<std::size_t>(order[i]), static_cast<std::size_t>(order[i + 1]),
-                      result.coverage[i], table[i]).scan({opening, last, positiveMinimum, deadline}, quota);
+                      result.coverage[i], table[i], backend, batchCapacity).scan({opening, last, positiveMinimum, deadline}, quota);
     }
     result.discovery = cache.stats();
     result.discoverySeconds = std::chrono::duration<double>(Clock::now() - start).count();

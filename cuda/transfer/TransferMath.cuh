@@ -17,7 +17,7 @@ struct Endpoints
 
 __device__ inline lambert::Vector vector(const double *v) { return {v[0], v[1], v[2]}; }
 
-__device__ inline Endpoints endpoints(TransferQuery q, const orbit::detail::PreparedOrbit *table,
+__device__ inline Endpoints endpoints(TransferBatchQuery q, const orbit::detail::PreparedOrbit *table,
                                       std::size_t count, double start)
 {
     const double arrival = q.departureDays + q.flightDays;

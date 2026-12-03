@@ -21,7 +21,7 @@ The standalone combined CUDA evaluator keeps propagated endpoints on-device and 
 | Directory | Contents |
 | --- | --- |
 | `src/` and `include/` | CPU baseline, instance and solution models, orbital solver, transfer cache and evidence matrix, fragment assembly, scheduling, and strict validation |
-| `cuda/` | Standalone CUDA smoke test and FP64 orbital propagation |
+| `cuda/` | CUDA smoke test, FP64 propagation and Lambert evaluation, and optional optimizer worker |
 | `experiments/search/` | Beam search, graph search, and their partial-route and time-expanded graph support |
 | `experiments/order/` | Standalone experiment drivers for fixed-order scheduling, permutation screening, and fragment assembly |
 | `tests/` and `tests/fixtures/` | Unit and integration tests, orbital numerical references, and the independently generated CPU schedule |
@@ -99,6 +99,10 @@ The standard tests include a small end-to-end replay and strict validation of th
 Use `--trace FILE` to capture exact orbital queries and `--profile on` to break down orbital and cache work. The default scheduler uses the tree cache index. Select `--schedule-cache-index hash` to compare the alternative. [CPU benchmarking and trace format](docs/cpu-benchmarking.md)
 
 The `cpu_baseline` target links the shared orbital and validation code with the matrix, assembler, and scheduler. The experimental commands below keep their existing executable names and options.
+
+### Optional hybrid CUDA optimizer
+
+Build the MSVC x64 CUDA worker separately and load it from the existing UCRT64/PyKEP optimizer. The default remains CPU. The hybrid mode batches the matrix's fixed coarse probes and the scheduler's independent broad proposals, retries uncertain results with PyKEP, and strictly validates all exported legs on the CPU. [Build, parity checks, and benchmark commands](docs/cuda-optimizer.md)
 
 ### Orbital batch benchmark
 

@@ -14,7 +14,7 @@ public:
 
     // Returns up to capacity records. A short read at a record boundary is clean EOF.
     // Malformed input and I/O failures throw. A zero-capacity read does not consume input.
-    std::size_t read(TransferQuery *queries, std::size_t capacity);
+    std::size_t read(TransferBatchQuery *queries, std::size_t capacity);
 
 private:
     std::istream &input_;

@@ -55,7 +55,7 @@ public:
     OracleClient(const OracleClient &) = delete;
     OracleClient &operator=(const OracleClient &) = delete;
 
-    void evaluate(const TransferQuery *queries, Reference *answers, std::size_t count, bool audit = false) const
+    void evaluate(const TransferBatchQuery *queries, Reference *answers, std::size_t count, bool audit = false) const
     {
         if (count > UINT32_MAX ||
             module_.evaluate(context_, queries, answers, static_cast<std::uint32_t>(count), audit ? 1u : 0u) != 0)

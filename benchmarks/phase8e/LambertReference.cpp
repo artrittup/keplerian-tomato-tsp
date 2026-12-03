@@ -162,9 +162,9 @@ void appendTrace(const Problem &problem, std::istream &in, std::ostream &out, st
         planets.push_back(planet(problem.startTime, {{o.a, o.e, o.i, o.Omega, o.omega, o.nu}}));
     }
     TransferTraceReader trace(in);
-    std::vector<TransferQuery> buffer(4096);
-    std::deque<TransferQuery> tail;
-    const auto write = [&](const TransferQuery &q)
+    std::vector<TransferBatchQuery> buffer(4096);
+    std::deque<TransferBatchQuery> tail;
+    const auto write = [&](const TransferBatchQuery &q)
     {
         writeQuery(out, "trace", endpoints(planets.at(q.source), planets.at(q.destination),
                                           q.departureDays, q.flightDays));

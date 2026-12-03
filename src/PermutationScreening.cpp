@@ -13,6 +13,15 @@ std::size_t pairCount(std::size_t count, std::size_t maxPairs)
     if (count > maxPairs / (count - 1)) { throw std::length_error("Transfer evidence matrix exceeds its pair limit"); }
     return count * (count - 1);
 }
+
+TransferWindowConfig evidenceWindow(std::size_t calls)
+{
+    TransferWindowConfig window;
+    window.maxEvaluations = calls;
+    // Leave room for several duplicate grid points without unbounded cache-hit work.
+    window.maxSamples = calls + std::min<std::size_t>(16, std::numeric_limits<std::size_t>::max() - calls);
+    return window;
+}
 }
 
 bool isTomatoPermutation(const std::vector<int> &order, std::size_t tomatoCount)
@@ -102,15 +111,17 @@ const PairEvidence &TransferEvidenceMatrix::at(std::size_t source, std::size_t d
 TransferWindowStats TransferEvidenceMatrix::samplePair(std::size_t source, std::size_t destination,
                                                         std::size_t callAllowance, const TransferWindowBounds &bounds)
 {
+    return samplePair(source, destination, callAllowance, bounds, nullptr);
+}
+
+TransferWindowStats TransferEvidenceMatrix::samplePair(std::size_t source, std::size_t destination,
+                                                        std::size_t callAllowance, const TransferWindowBounds &bounds,
+                                                        const PreparedWindowSamples *prepared)
+{
     auto &evidence = pairs_[index(source, destination)];
-    TransferWindowConfig window;
-    window.policy = DeltaVPolicy::Strict;
-    window.maxEvaluations = std::min(callAllowance, maxOrbitalCalls_ - stats().solverCalls);
+    const auto window = evidenceWindow(std::min(callAllowance, maxOrbitalCalls_ - stats().solverCalls));
     if (window.maxEvaluations == 0) { return {}; }
-    // Leave room for a small number of duplicate grid points without unbounded cache-hit work.
-    window.maxSamples = window.maxEvaluations + std::min<std::size_t>(16,
-        std::numeric_limits<std::size_t>::max() - window.maxEvaluations);
-    const auto result = TransferWindowExplorer::explore(cache_, source, destination, window, bounds);
+    const auto result = TransferWindowExplorer::explore(cache_, source, destination, window, bounds, prepared);
     if (result.stop == TransferWindowStop::InvalidInput) { throw std::invalid_argument("Invalid transfer sampling domain"); }
 
     evidence.solverFailures += result.stats.solverFailures;
@@ -128,23 +139,66 @@ TransferWindowStats TransferEvidenceMatrix::samplePair(std::size_t source, std::
     return result.stats;
 }
 
-void TransferEvidenceMatrix::sampleAll(const TransferWindowBounds &bounds)
+void TransferEvidenceMatrix::sampleAll(const TransferWindowBounds &bounds, const TransferBatchEvaluator *backend,
+                                       std::size_t batchCapacity)
 {
     const auto remaining = maxOrbitalCalls_ - stats().solverCalls;
     if (pairs_.empty() || remaining == 0) { return; }
     const auto quota = remaining / pairs_.size();
     auto extra = remaining % pairs_.size();
     const auto count = cache_.problem().tomatoes.size();
+    // In a fresh pass, each directed pair owns its keys. Coarse duplicates have already been removed.
+    // A previously sampled matrix uses the ordinary cache path, where resident results can change the work.
+    const bool batch = backend && stats().solverCalls == 0 && count <= std::numeric_limits<std::uint32_t>::max();
+    if (batch && batchCapacity == 0) { throw std::invalid_argument("Matrix batch capacity must be positive"); }
+    struct Pair
+    {
+        std::size_t source, destination, allowance, first, length;
+    };
+    std::vector<Pair> pending;
+    std::vector<TransferBatchQuery> queries;
+    std::vector<TransferResult> results;
+    const auto flush = [&]()
+    {
+        if (!queries.empty())
+        {
+            results.resize(queries.size());
+            const auto progress = backend->evaluate(queries.data(), results.data(), queries.size(), queries.size());
+            if (progress.completed != queries.size() || progress.orbitalCalls != queries.size())
+            {
+                throw std::runtime_error("Matrix batch did not return the required results");
+            }
+        }
+        for (const auto &pair : pending)
+        {
+            const PreparedWindowSamples prepared{pair.length ? queries.data() + pair.first : nullptr,
+                                                 pair.length ? results.data() + pair.first : nullptr, pair.length};
+            samplePair(pair.source, pair.destination, pair.allowance, bounds, &prepared);
+        }
+        queries.clear();
+        pending.clear();
+    };
     // Cycle through sources before changing destination offset, even with a partial budget.
     for (std::size_t offset = 1; offset < count; ++offset)
     {
         for (std::size_t source = 0; source < count; ++source)
         {
-            if (quota == 0 && extra == 0) { return; }
-            samplePair(source, (source + offset) % count, quota + (extra > 0), bounds);
+            if (quota == 0 && extra == 0) { flush(); return; }
+            const auto destination = (source + offset) % count;
+            const auto allowance = quota + (extra > 0);
+            if (batch)
+            {
+                const auto first = queries.size();
+                TransferWindowExplorer::appendCoarseMisses(cache_.problem(), static_cast<std::uint32_t>(source),
+                    static_cast<std::uint32_t>(destination), evidenceWindow(allowance), bounds, queries);
+                pending.push_back({source, destination, allowance, first, queries.size() - first});
+                if (queries.size() >= batchCapacity || pending.size() >= batchCapacity) { flush(); }
+            }
+            else { samplePair(source, destination, allowance, bounds); }
             if (extra > 0) { --extra; }
         }
     }
+    flush();
 }
 
 PermutationScore TransferEvidenceMatrix::score(const std::vector<int> &order) const

@@ -73,7 +73,8 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
     target_link_libraries(permutation_screen PRIVATE permutation_screening fixed_order_scheduler)
     add_executable(fragment_assemble experiments/order/FragmentAssemblyCli.cpp src/Problem.cpp)
     target_link_libraries(fragment_assemble PRIVATE fragment_assembly fixed_order_scheduler)
-    add_executable(cpu_baseline src/CpuBaselineCli.cpp src/Problem.cpp)
+    add_executable(cpu_baseline src/CpuBaselineCli.cpp src/HybridTransferBatch.cpp src/Problem.cpp)
+    target_include_directories(cpu_baseline PRIVATE cuda/transfer)
     target_link_libraries(cpu_baseline PRIVATE fragment_assembly fixed_order_scheduler solution_evaluator)
     add_executable(orbital_batch_benchmark EXCLUDE_FROM_ALL
         benchmarks/phase8c/OrbitalBatchBenchmark.cpp src/Problem.cpp
@@ -134,6 +135,7 @@ endif()
 
 include(CTest)
 option(KTTSP_ENABLE_CPU_BASELINE_REPLAY "Enable the long ESA easy end-to-end CPU replay test" OFF)
+set(KTTSP_CUDA_OPTIMIZER_WORKER "" CACHE FILEPATH "Optional CUDA worker DLL to test hybrid optimizer replay")
 
 if(BUILD_TESTING)
     add_executable(problem_tests
@@ -186,6 +188,8 @@ if(BUILD_TESTING)
         target_include_directories(fixed_order_tests PRIVATE src)
         target_link_libraries(fixed_order_tests PRIVATE fixed_order_scheduler solution_evaluator)
         add_executable(permutation_screen_tests tests/PermutationScreeningTests.cpp src/Problem.cpp)
+        add_executable(optimizer_batch_tests tests/OptimizerBatchTests.cpp)
+        target_link_libraries(optimizer_batch_tests PRIVATE permutation_screening fixed_order_scheduler)
         target_link_libraries(permutation_screen_tests PRIVATE permutation_screening)
         add_executable(fragment_assembly_tests tests/FragmentAssemblyTests.cpp)
         target_link_libraries(fragment_assembly_tests PRIVATE fragment_assembly)
@@ -301,6 +305,18 @@ if(BUILD_TESTING)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CpuBaselineRegression.cmake"
             )
         endforeach()
+        foreach(test_case IN ITEMS matrix cache schedule)
+            add_test(NAME optimizer_batch_${test_case} COMMAND optimizer_batch_tests ${test_case})
+        endforeach()
+        if(WIN32 AND KTTSP_CUDA_OPTIMIZER_WORKER)
+            add_test(NAME cuda_optimizer_easy_replay COMMAND "${CMAKE_COMMAND}"
+                "-DPROGRAM=$<TARGET_FILE:cpu_baseline>" -DMODE=replay
+                "-DWORKER=${KTTSP_CUDA_OPTIMIZER_WORKER}"
+                "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cuda-optimizer-tests"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CpuBaselineRegression.cmake"
+            )
+            set_tests_properties(cuda_optimizer_easy_replay PROPERTIES LABELS "cuda;long" RUN_SERIAL TRUE TIMEOUT 300)
+        endif()
         if(KTTSP_ENABLE_CPU_BASELINE_REPLAY)
             add_test(NAME cpu_baseline_easy_replay COMMAND "${CMAKE_COMMAND}"
                 "-DPROGRAM=$<TARGET_FILE:cpu_baseline>" -DMODE=replay

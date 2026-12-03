@@ -25,7 +25,7 @@ public:
 
     // Keep the raw result for any unverified suffix. A separate CPU allowance caps physical retries.
     template <class Oracle>
-    VerificationProgress verify(const TransferQuery *queries, Summary *results, std::size_t count,
+    VerificationProgress verify(const TransferBatchQuery *queries, Summary *results, std::size_t count,
                                 std::size_t cpuAllowance, Oracle &&oracle)
     {
         if (count > capacity_ || (count && (!queries || !results)))
@@ -52,7 +52,7 @@ public:
     }
 private:
     std::size_t capacity_;
-    std::vector<TransferQuery> pending_;
+    std::vector<TransferBatchQuery> pending_;
     std::vector<std::size_t> slots_;
     std::vector<TransferResult> answers_;
 };

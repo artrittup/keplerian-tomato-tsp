@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Problem.hpp"
-#include "TransferSolver.hpp"
+#include "TransferBatch.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 
 struct TransferQuery
 {
@@ -54,6 +55,15 @@ public:
     std::optional<TransferResult> evaluate(const TransferQuery &query,
         std::size_t maxSolverCalls = std::numeric_limits<std::size_t>::max());
 
+    // Commit a guaranteed evaluation of this snapshot's exact query in request order.
+    // A resident hit still takes precedence.
+    std::optional<TransferResult> evaluatePrepared(const TransferQuery &query, std::size_t maxSolverCalls,
+                                                    const TransferResult &result);
+    // The backend must use this cache's problem snapshot. Return false before dispatch if
+    // the batch may encounter a hit or a denied request.
+    bool evaluateIndependent(const TransferBatchEvaluator &backend, const std::vector<TransferBatchQuery> &queries,
+                             std::vector<TransferResult> &results, std::size_t maxSolverCalls);
+
 private:
     using Key = std::tuple<std::size_t, std::size_t, std::uint64_t, std::uint64_t>;
     using Entry = std::pair<Key, TransferResult>;
@@ -66,7 +76,8 @@ private:
     using HashIndex = std::unordered_map<Key, Entries::iterator, KeyHash>;
 
     template <class Lookup>
-    std::optional<TransferResult> evaluateIndexed(const TransferQuery &query, std::size_t maxSolverCalls, Lookup &index);
+    std::optional<TransferResult> evaluateIndexed(const TransferQuery &query, std::size_t maxSolverCalls, Lookup &index,
+                                                 const TransferResult *prepared = nullptr);
 
     const Problem problem_;
     const std::size_t capacity_;

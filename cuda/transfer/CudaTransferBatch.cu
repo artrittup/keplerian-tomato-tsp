@@ -17,9 +17,9 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 constexpr unsigned threads = 128;
-static_assert(sizeof(TransferQuery) == 24 && sizeof(Summary) == 40);
+static_assert(sizeof(TransferBatchQuery) == 24 && sizeof(Summary) == 40);
 static_assert(sizeof(detail::Endpoints) == 112 && sizeof(orbit::detail::PreparedOrbit) == 112);
-static_assert(std::is_trivially_copyable_v<TransferQuery> && std::is_trivially_copyable_v<Summary>);
+static_assert(std::is_trivially_copyable_v<TransferBatchQuery> && std::is_trivially_copyable_v<Summary>);
 
 void check(cudaError_t code, const char *operation)
 {
@@ -84,7 +84,7 @@ __global__ void prepare(const orbit::Elements *orbits, orbit::detail::PreparedOr
     if (i < count) { out[i] = orbit::detail::prepare(orbits[i]); }
 }
 
-__global__ void propagate(const TransferQuery *q, const orbit::detail::PreparedOrbit *orbits,
+__global__ void propagate(const TransferBatchQuery *q, const orbit::detail::PreparedOrbit *orbits,
                           std::size_t orbitCount, double start, detail::Endpoints *out, std::size_t count)
 {
     const auto i = std::size_t{blockIdx.x}*blockDim.x + threadIdx.x;
@@ -125,10 +125,10 @@ struct Batch::Impl
     Stream stream;
     Event events[5];
     Buffer<orbit::detail::PreparedOrbit> table;
-    Buffer<TransferQuery> queries;
+    Buffer<TransferBatchQuery> queries;
     Buffer<detail::Endpoints> endpoints;
     Buffer<Summary> results;
-    Buffer<TransferQuery, true> pinnedQueries;
+    Buffer<TransferBatchQuery, true> pinnedQueries;
     Buffer<Summary, true> pinnedResults;
 };
 
@@ -136,7 +136,7 @@ Batch::Batch(const std::vector<orbit::Elements> &orbits, Limits limits, std::siz
     : impl_(std::make_unique<Impl>(orbits, limits, capacity)) {}
 Batch::~Batch() = default;
 
-TransferBatchProgress Batch::evaluate(const TransferQuery *queries, Summary *results, std::size_t count,
+TransferBatchProgress Batch::evaluate(const TransferBatchQuery *queries, Summary *results, std::size_t count,
                                       std::size_t callAllowance, Times *times)
 {
     if (times) { *times = {}; }
@@ -145,7 +145,7 @@ TransferBatchProgress Batch::evaluate(const TransferQuery *queries, Summary *res
     auto &p = *impl_;
     if (n > p.capacity || !queries || !results) { throw std::invalid_argument("Invalid transfer batch buffers or size"); }
 
-    const auto inputBytes = n*sizeof(TransferQuery), outputBytes = n*sizeof(Summary);
+    const auto inputBytes = n*sizeof(TransferBatchQuery), outputBytes = n*sizeof(Summary);
     const auto stream = p.stream.value;
     std::memcpy(p.pinnedQueries.data, queries, inputBytes);
     try

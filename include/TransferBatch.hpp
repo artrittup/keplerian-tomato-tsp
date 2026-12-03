@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-struct TransferQuery
+struct TransferBatchQuery
 {
     std::uint32_t source;
     std::uint32_t destination;
@@ -23,10 +23,11 @@ class TransferBatchEvaluator
 {
 public:
     virtual ~TransferBatchEvaluator() = default;
+    virtual std::size_t minimumPreferredBatch() const noexcept { return 1; }
 
     // Buffers have count slots. Results correspond to queries in original order.
     // Complete a prefix within callAllowance, leaving other output slots untouched.
     // Empty or zero-budget calls may use null buffers. Backend-wide errors throw.
-    virtual TransferBatchProgress evaluate(const TransferQuery *queries, TransferResult *results,
+    virtual TransferBatchProgress evaluate(const TransferBatchQuery *queries, TransferResult *results,
                                            std::size_t count, std::size_t callAllowance) const = 0;
 };

@@ -7,6 +7,8 @@
 #include <limits>
 #include <map>
 #include <queue>
+#include <set>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -57,20 +59,49 @@ struct Cell
     bool pending = true;
 };
 
+template <class Visitor>
+void coarsePoints(const SearchDomain &domain, unsigned divisions, Visitor visit)
+{
+    constexpr std::pair<double, double> anchors[] = {
+        {0.5, 0.5}, {0.0, 0.0}, {0.0, 1.0}, {1.0, 0.0}, {1.0, 1.0},
+        {0.5, 0.0}, {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}
+    };
+    for (const auto &anchor : anchors)
+    {
+        if (!visit(anchor.first, anchor.second, 0.0)) { return; }
+    }
+    if (domain.opening == domain.lastDeparture && domain.minimumFlight == domain.maximumFlight) { return; }
+    const double width = 1.0 / divisions;
+    for (unsigned diagonal = 0; diagonal < divisions; ++diagonal)
+    {
+        for (unsigned row = 0; row < divisions; ++row)
+        {
+            const unsigned column = (row + diagonal) % divisions;
+            if (!visit((row + 0.5) * width, (column + 0.5) * width, width / 2.0)) { return; }
+        }
+    }
+}
+
+auto timingKey(double departure, double flight)
+{
+    return std::make_pair(transfer_detail::timeBits(departure), transfer_detail::timeBits(flight));
+}
+
 class Search
 {
 public:
     Search(TransferCache &cache, std::size_t from, std::size_t to, const TransferWindowConfig &config,
-           SearchDomain domain)
+           SearchDomain domain, const PreparedWindowSamples *prepared)
         : cache_(cache), from_(from), to_(to), config_(config), domain_(domain), before_(cache.stats()),
           limit_(before_.solverCalls + std::min(config.maxEvaluations,
-                   std::numeric_limits<std::size_t>::max() - before_.solverCalls))
+                   std::numeric_limits<std::size_t>::max() - before_.solverCalls)), prepared_(prepared)
     {
     }
 
     TransferWindowResult run()
     {
         coarse();
+        if (prepared_ && used_ != prepared_->count) { throw std::logic_error("Unused prepared coarse window queries"); }
         for (std::size_t split = 0; !finished(); ++split)
         {
             const auto next = split % 4 == 3 ? takeCell(shallowest_) : takeCell(best_);
@@ -131,15 +162,27 @@ private:
         {
             return infinity;
         }
-        const auto key = std::make_pair(transfer_detail::timeBits(query->departureDays),
-                                        transfer_detail::timeBits(query->flightDays));
+        const auto key = timingKey(query->departureDays, query->flightDays);
         const auto previous = scores_.find(key);
         if (previous != scores_.end())
         {
             ++stats.duplicateSamples;
             return previous->second;
         }
-        const auto transfer = cache_.evaluate(*query, limit_);
+        const auto transfer = [&]()
+        {
+            if (depth == 0 && prepared_ && used_ < prepared_->count)
+            {
+                const auto &expected = prepared_->queries[used_];
+                if (expected.source != from_ || expected.destination != to_ ||
+                    timingKey(expected.departureDays, expected.flightDays) != key)
+                {
+                    throw std::logic_error("Prepared window query is out of order");
+                }
+                return cache_.evaluatePrepared(*query, limit_, prepared_->results[used_++]);
+            }
+            return cache_.evaluate(*query, limit_);
+        }();
         if (!transfer)
         {
             result_.stop = TransferWindowStop::EvaluationLimit;
@@ -180,39 +223,13 @@ private:
 
     void coarse()
     {
-        // Try the middle and the boundaries explicitly, including minimum-duration transfers.
-        constexpr std::pair<double, double> anchors[] = {
-            {0.5, 0.5}, {0.0, 0.0}, {0.0, 1.0}, {1.0, 0.0}, {1.0, 1.0},
-            {0.5, 0.0}, {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}
-        };
-        for (const auto &anchor : anchors)
+        coarsePoints(domain_, config_.coarseDivisions, [&](double u, double v, double halfWidth)
         {
-            if (finished())
-            {
-                return;
-            }
-            sample(anchor.first, anchor.second, 0);
-        }
-
-        // If every coordinate maps to one exact timing, further cells cannot add any results.
-        if (domain_.opening == domain_.lastDeparture && domain_.minimumFlight == domain_.maximumFlight)
-        {
-            return;
-        }
-        const unsigned divisions = config_.coarseDivisions;
-        const double width = 1.0 / divisions;
-        for (unsigned diagonal = 0; diagonal < divisions; ++diagonal)
-        {
-            for (unsigned row = 0; row < divisions; ++row)
-            {
-                if (finished())
-                {
-                    return;
-                }
-                const unsigned column = (row + diagonal) % divisions;
-                visitCell((row + 0.5) * width, (column + 0.5) * width, width / 2.0, 0);
-            }
-        }
+            if (finished()) { return false; }
+            if (halfWidth == 0.0) { sample(u, v, 0); }
+            else { visitCell(u, v, halfWidth, 0); }
+            return true;
+        });
     }
 
     template <class Queue>
@@ -241,20 +258,19 @@ private:
     SearchDomain domain_;
     TransferCacheStats before_;
     std::size_t limit_;
+    const PreparedWindowSamples *prepared_;
+    std::size_t used_ = 0;
     TransferWindowResult result_;
     std::map<std::pair<std::uint64_t, std::uint64_t>, double> scores_;
     std::vector<Cell> cells_;
     CellQueue<double> best_;
     CellQueue<unsigned> shallowest_;
 };
-}
 
-TransferWindowResult TransferWindowExplorer::explore(TransferCache &cache, std::size_t source,
-                                                      std::size_t destination, const TransferWindowConfig &config,
-                                                      const TransferWindowBounds &bounds)
+std::optional<SearchDomain> searchDomain(const Problem &problem, std::size_t source, std::size_t destination,
+                                         const TransferWindowConfig &config, const TransferWindowBounds &bounds,
+                                         TransferWindowStop &stop)
 {
-    const auto &problem = cache.problem();
-    TransferWindowResult result;
     if (source >= problem.tomatoes.size() || destination >= problem.tomatoes.size() || source == destination ||
         !std::isfinite(problem.startTime) || problem.startTime < 0.0 ||
         !std::isfinite(problem.minTimeOfFlight) || problem.minTimeOfFlight < 0.0 ||
@@ -267,8 +283,8 @@ TransferWindowResult TransferWindowExplorer::explore(TransferCache &cache, std::
         (bounds.minimumFlight && bounds.maximumFlight && *bounds.minimumFlight > *bounds.maximumFlight) ||
         config.coarseDivisions == 0 || config.coarseDivisions > 64 || config.refinementLevels > 24)
     {
-        result.stop = TransferWindowStop::InvalidInput;
-        return result;
+        stop = TransferWindowStop::InvalidInput;
+        return std::nullopt;
     }
 
     const double opening = std::max(problem.startTime, bounds.earliestDeparture.value_or(problem.startTime));
@@ -279,9 +295,43 @@ TransferWindowResult TransferWindowExplorer::explore(TransferCache &cache, std::
     const double deadline = std::min(problem.maxTotalTime, bounds.latestArrival.value_or(problem.maxTotalTime));
     if (opening > lastDeparture || minimum > maximum || opening + minimum > deadline)
     {
-        return result;
+        return std::nullopt;
     }
     const double last = std::min(lastDeparture, std::max(opening, deadline - minimum));
     const double longest = std::max(minimum, std::min(maximum, deadline - opening));
-    return Search(cache, source, destination, config, {opening, last, minimum, longest, deadline}).run();
+    return SearchDomain{opening, last, minimum, longest, deadline};
+}
+}
+
+TransferWindowResult TransferWindowExplorer::explore(TransferCache &cache, std::size_t source,
+                                                      std::size_t destination, const TransferWindowConfig &config,
+                                                      const TransferWindowBounds &bounds,
+                                                      const PreparedWindowSamples *prepared)
+{
+    TransferWindowResult result;
+    const auto domain = searchDomain(cache.problem(), source, destination, config, bounds, result.stop);
+    if (!domain) { return result; }
+    return Search(cache, source, destination, config, *domain, prepared).run();
+}
+
+void TransferWindowExplorer::appendCoarseMisses(const Problem &problem, std::uint32_t source, std::uint32_t destination,
+                                               const TransferWindowConfig &config, const TransferWindowBounds &bounds,
+                                               std::vector<TransferBatchQuery> &queries)
+{
+    auto stop = TransferWindowStop::Exhausted;
+    const auto domain = searchDomain(problem, source, destination, config, bounds, stop);
+    if (stop == TransferWindowStop::InvalidInput) { throw std::invalid_argument("Invalid transfer sampling domain"); }
+    if (!domain) { return; }
+    std::set<std::pair<std::uint64_t, std::uint64_t>> seen;
+    std::size_t samples = 0;
+    coarsePoints(*domain, config.coarseDivisions, [&](double u, double v, double)
+    {
+        if (samples++ == config.maxSamples || seen.size() == config.maxEvaluations) { return false; }
+        const auto query = domain->queryAt(source, destination, u, v);
+        if (query && seen.insert(timingKey(query->departureDays, query->flightDays)).second)
+        {
+            queries.push_back({source, destination, query->departureDays, query->flightDays});
+        }
+        return true;
+    });
 }

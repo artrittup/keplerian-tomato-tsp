@@ -65,7 +65,8 @@ public:
     explicit TransferEvidenceMatrix(const Problem &problem, const TransferEvidenceConfig &config = {});
 
     // Split the remaining shared call budget across all directed non-self pairs, independently of any order.
-    void sampleAll(const TransferWindowBounds &bounds = {});
+    void sampleAll(const TransferWindowBounds &bounds = {}, const TransferBatchEvaluator *backend = nullptr,
+                   std::size_t batchCapacity = 65536);
     TransferWindowStats samplePair(std::size_t source, std::size_t destination, std::size_t callAllowance,
                                    const TransferWindowBounds &bounds = {});
     const PairEvidence &at(std::size_t source, std::size_t destination) const;
@@ -74,6 +75,8 @@ public:
 
 private:
     std::size_t index(std::size_t source, std::size_t destination) const;
+    TransferWindowStats samplePair(std::size_t source, std::size_t destination, std::size_t callAllowance,
+                                   const TransferWindowBounds &bounds, const PreparedWindowSamples *prepared);
 
     const std::size_t maxOrbitalCalls_;
     TransferCache cache_;

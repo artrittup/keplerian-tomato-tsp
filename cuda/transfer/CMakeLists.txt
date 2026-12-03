@@ -14,6 +14,8 @@ target_include_directories(cuda_transfer PUBLIC . ../../include PRIVATE ../propa
 target_compile_options(cuda_transfer PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
 
 if(WIN32)
+    add_library(kttsp_cuda_optimizer SHARED OptimizerWorker.cpp)
+    target_link_libraries(kttsp_cuda_optimizer PRIVATE cuda_transfer)
     add_executable(cuda_transfer_replay TransferReplay.cpp ../../src/Problem.cpp ../../src/TransferTraceReader.cpp)
     target_include_directories(cuda_transfer_replay PRIVATE ../../benchmarks/phase8f)
     target_link_libraries(cuda_transfer_replay PRIVATE cuda_transfer)

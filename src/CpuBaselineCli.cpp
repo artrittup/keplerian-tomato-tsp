@@ -1,4 +1,5 @@
 #include "FixedOrderScheduler.hpp"
+#include "HybridTransferBatch.hpp"
 #include "FragmentAssembly.hpp"
 #include "OrbitalDiagnostics.hpp"
 #include "SolutionEvaluator.hpp"
@@ -31,6 +32,12 @@ struct Config
     std::size_t shortlist = 1;
     fs::path trace;
     bool profile = false;
+    bool hybrid = false;
+    bool cudaScheduling = true;
+    fs::path cudaWorker;
+    fs::path matrixReport;
+    std::size_t batchCapacity = 65536;
+    std::size_t minimumGpuQueries = 65536;
 };
 
 template <class T>
@@ -75,6 +82,12 @@ Config readConfig(int argc, char *argv[])
             c.evidence.cacheCapacity = c.scheduler.cacheCapacity = number<std::size_t>(flag, value);
         }
         else if (flag == "--trace") { c.trace = value; }
+        else if (flag == "--matrix-report") { c.matrixReport = value; }
+        else if (flag == "--backend" && (value == "cpu" || value == "hybrid")) { c.hybrid = value == "hybrid"; }
+        else if (flag == "--cuda-worker") { c.cudaWorker = value; }
+        else if (flag == "--cuda-stages" && (value == "matrix" || value == "all")) { c.cudaScheduling = value == "all"; }
+        else if (flag == "--batch-capacity") { c.batchCapacity = number<std::size_t>(flag, value); }
+        else if (flag == "--gpu-min-batch") { c.minimumGpuQueries = number<std::size_t>(flag, value); }
         else if (flag == "--profile" && (value == "on" || value == "off")) { c.profile = value == "on"; }
         else if (flag == "--schedule-cache-index" && (value == "tree" || value == "hash"))
         {
@@ -88,6 +101,10 @@ Config readConfig(int argc, char *argv[])
         c.scheduler.refinementPercent >= 100 || !std::isfinite(c.scheduler.flightScaleDays) || c.scheduler.flightScaleDays <= 0)
     {
         throw std::invalid_argument("Configuration outside the supported range");
+    }
+    if (c.hybrid && (c.cudaWorker.empty() || c.minimumGpuQueries == 0 || c.minimumGpuQueries > c.batchCapacity))
+    {
+        throw std::invalid_argument("Hybrid mode requires --cuda-worker and a positive GPU minimum within batch capacity");
     }
     return c;
 }
@@ -213,6 +230,33 @@ void printConfig(const Config &c, std::size_t count)
               << "\nconfig.flight_scale=" << c.scheduler.flightScaleDays << "\nconfig.cache_capacity=" << c.evidence.cacheCapacity
               << "\nconfig.schedule_cache_index=" << (c.scheduler.cacheIndex == TransferCacheIndex::Hash ? "hash" : "tree")
               << "\norbital.cap=" << totalCallCap(c, count - 1) << '\n';
+    std::cout << "backend=" << (c.hybrid ? "hybrid" : "cpu") << '\n';
+    if (c.hybrid)
+    {
+        std::cout << "config.cuda_stages=" << (c.cudaScheduling ? "all" : "matrix")
+                  << "\nconfig.batch_capacity=" << c.batchCapacity << "\nconfig.gpu_min_batch=" << c.minimumGpuQueries << '\n';
+    }
+}
+
+void writeMatrixReport(const fs::path &path, const TransferEvidenceMatrix &matrix, std::size_t count)
+{
+    if (fs::exists(fs::symlink_status(path))) { throw std::runtime_error("Matrix report already exists. Use a fresh path"); }
+    std::ofstream output(path, std::ios::binary);
+    output.imbue(std::locale::classic());
+    output << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << "source destination normal exception rejected failures earliest_arrival latest_departure\n";
+    for (std::size_t from = 0; from < count; ++from)
+    {
+        for (std::size_t to = 0; to < count; ++to)
+        {
+            if (from == to) { continue; }
+            const auto &p = matrix.at(from, to);
+            output << from << ' ' << to << ' ' << p.normal << ' ' << p.exceptions << ' ' << p.rejected << ' ' << p.solverFailures
+                   << ' ' << p.earliestArrival.value_or(-1.0) << ' ' << p.latestDeparture.value_or(-1.0) << '\n';
+        }
+    }
+    output.close();
+    if (!output) { throw std::runtime_error("Could not write matrix report"); }
 }
 
 int solve(const Problem &problem, const fs::path &output, const Config &config, Clock::time_point start, double parsing)
@@ -229,13 +273,24 @@ int solve(const Problem &problem, const fs::path &output, const Config &config, 
     {
         throw std::invalid_argument("Trace and solution require separate output paths");
     }
+    if (!config.matrixReport.empty() &&
+        (fs::absolute(output).lexically_normal() == fs::absolute(config.matrixReport).lexically_normal() ||
+         (!config.trace.empty() && fs::absolute(config.trace).lexically_normal() == fs::absolute(config.matrixReport).lexically_normal())))
+    {
+        throw std::invalid_argument("Matrix report needs a separate path");
+    }
     OrbitalDiagnostics diagnostics(config.profile, config.trace);
+    std::unique_ptr<HybridTransferBatch> hybrid;
+    if (config.hybrid) { hybrid = std::make_unique<HybridTransferBatch>(problem, config.cudaWorker, config.batchCapacity,
+                                                                        config.minimumGpuQueries); }
     const auto beginSampling = Clock::now();
     TransferEvidenceMatrix matrix(problem, config.evidence);
     TransferWindowBounds bounds;
     bounds.maximumFlight = config.flightCap;
-    matrix.sampleAll(bounds);
+    matrix.sampleAll(bounds, hybrid.get(), config.batchCapacity);
     const auto sampled = Clock::now();
+    if (!config.matrixReport.empty()) { writeMatrixReport(config.matrixReport, matrix, count); }
+    const auto beginAssembly = Clock::now();
     const auto assembly = assembleFragments(fragmentEvidence(matrix, count), static_cast<std::size_t>(problem.maxExceptions),
                                             config.assembly);
     std::vector<std::pair<Rank, std::size_t>> ranked;
@@ -247,6 +302,7 @@ int solve(const Problem &problem, const fs::path &output, const Config &config, 
     ranked.resize(std::min(ranked.size(), config.shortlist));
     const auto assembled = Clock::now();
     diagnostics.stage(OrbitalStage::Schedule);
+    if (hybrid) { hybrid->stage(true); }
 
     TransferCacheStats scheduling;
     std::size_t internalValidation = 0, feasible = 0, selected = 0;
@@ -256,7 +312,8 @@ int solve(const Problem &problem, const fs::path &output, const Config &config, 
     for (std::size_t i = 0; i < ranked.size(); ++i)
     {
         const auto &order = assembly.orders[ranked[i].second];
-        auto outcome = FixedOrderScheduler::compare(problem, order, config.scheduler);
+        auto outcome = FixedOrderScheduler::compare(problem, order, config.scheduler,
+            config.cudaScheduling ? hybrid.get() : nullptr, config.batchCapacity);
         addCache(scheduling, outcome.discovery);
         internalValidation += outcome.greedy.validationCalls + outcome.earliest.validationCalls;
         for (auto *candidate : {&outcome.greedy, &outcome.earliest})
@@ -323,11 +380,13 @@ int solve(const Problem &problem, const fs::path &output, const Config &config, 
         printValidation(validation);
     }
     else { std::cout << "orbital.final_validation=" << validation.legs.size() << '\n'; }
-    std::cout << "orbital.total=" << sampledCalls.solverCalls + scheduling.solverCalls + internalValidation + validation.legs.size()
+    const auto logical = sampledCalls.solverCalls + scheduling.solverCalls + internalValidation + validation.legs.size();
+    std::cout << "orbital.total=" << logical
               << "\nseconds.parse=" << parsing << "\nseconds.matrix=" << seconds(beginSampling, sampled)
-              << "\nseconds.assembly=" << seconds(sampled, assembled) << "\nseconds.schedule=" << seconds(assembled, scheduled)
+              << "\nseconds.assembly=" << seconds(beginAssembly, assembled) << "\nseconds.schedule=" << seconds(assembled, scheduled)
               << "\nseconds.final_validation=" << validationTime << "\nseconds.export=" << exportTime
               << "\nseconds.total=" << totalTime << '\n';
+    if (hybrid) { hybrid->report(std::cout, logical); }
     return success ? 0 : 2;
 }
 
@@ -338,7 +397,9 @@ void usage(std::ostream &out)
            "Options: --assembly-seed N --timing-seed N --matrix-calls N --matrix-flight-days DAYS|full\n"
            "         --attempts N --repairs N --unknown N --shortlist N --schedule-calls N\n"
            "         --bands N --refinement-percent N --flight-scale DAYS --cache-capacity N\n"
-           "         --schedule-cache-index tree|hash --trace FILE --profile on|off\n";
+           "         --schedule-cache-index tree|hash --trace FILE --profile on|off --matrix-report FILE\n"
+           "         --backend cpu|hybrid --cuda-worker DLL --cuda-stages matrix|all\n"
+           "         --batch-capacity N --gpu-min-batch N\n";
 }
 }
 

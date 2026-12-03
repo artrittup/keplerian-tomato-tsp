@@ -23,7 +23,7 @@ void pipeline()
     const double period = (2*pi)*std::sqrt(a*a*a/orbit::lunarMu)/orbit::secondsPerDay;
     const std::vector<orbit::Elements> orbits{{a,0,0,0,0,0,start}, {a,0,pi,0,0,0,start}};
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    const std::array<TransferQuery,7> queries{{
+    const std::array<TransferBatchQuery,7> queries{{
         {0,0,start,period/4}, {1,1,start,3.25*period}, {0,0,start,period/4},
         {2,0,start,period/4}, {0,0,nan,period/4}, {0,0,start,-0.0}, {0,0,start,0.0}
     }};
@@ -61,7 +61,7 @@ void sensitiveGeometry()
     const double motion = std::sqrt(orbit::lunarMu/(a*a*a));
     const std::vector<orbit::Elements> orbits{{a,0,0,0,0,0,0},
         {a,0,0,0,0,pi/2-motion*seconds,0}, {1e-150,0,0,0,0,0,0}};
-    const std::array<TransferQuery,5> q{{
+    const std::array<TransferBatchQuery,5> q{{
         {0,1,0,seconds/orbit::secondsPerDay}, {0,1,201,0.25}, {2,0,0,0.25},
         {0,0,0,30/orbit::secondsPerDay}, {0,0,1,1e-18}
     }};
@@ -81,13 +81,13 @@ void sensitiveGeometry()
 void verification()
 {
     Fallback fallback(5);
-    std::array<TransferQuery, 5> queries{{{0,1,0,4},{1,2,1,4},{0,1,0,4},{3,4,3,4},{1,0,0,4}}};
+    std::array<TransferBatchQuery, 5> queries{{{0,1,0,4},{1,2,1,4},{0,1,0,4},{3,4,3,4},{1,0,0,4}}};
     std::array<Summary, 5> results{};
     for (auto &r : results) { r.transfer = {TransferStatus::Ok,101}; }
     results[0].reasons = NearNormal;
     results[2].reasons = NearNormal | ReferenceRisk;
     results[4].reasons = LambertFailure;
-    const auto cpu = [&](const TransferQuery *input, TransferResult *output, std::size_t count)
+    const auto cpu = [&](const TransferBatchQuery *input, TransferResult *output, std::size_t count)
     {
         require(count == 2 && input[0].source == 0 && input[1].source == 0 &&
                 input[0].flightDays == input[1].flightDays, "Duplicate or pending order was lost");

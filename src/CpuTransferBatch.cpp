@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-TransferBatchProgress CpuTransferBatch::evaluate(const TransferQuery *queries, TransferResult *results,
+TransferBatchProgress CpuTransferBatch::evaluate(const TransferBatchQuery *queries, TransferResult *results,
                                                  std::size_t count, std::size_t callAllowance) const
 {
     const auto admitted = std::min(count, callAllowance);

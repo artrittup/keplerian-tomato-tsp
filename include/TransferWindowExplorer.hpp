@@ -60,11 +60,24 @@ struct TransferWindowResult
     TransferWindowStop stop = TransferWindowStop::Exhausted;
 };
 
+struct PreparedWindowSamples
+{
+    const TransferBatchQuery *queries;
+    const TransferResult *results;
+    std::size_t count;
+};
+
 class TransferWindowExplorer
 {
 public:
     // Evaluate the directed pair on the cache's immutable problem. Exception budgets belong to routes.
     static TransferWindowResult explore(TransferCache &cache, std::size_t source, std::size_t destination,
                                         const TransferWindowConfig &config = {},
-                                        const TransferWindowBounds &bounds = {});
+                                        const TransferWindowBounds &bounds = {},
+                                        const PreparedWindowSamples *prepared = nullptr);
+
+    // Fixed coarse order for an untouched directed pair with no resident cache keys.
+    static void appendCoarseMisses(const Problem &problem, std::uint32_t source, std::uint32_t destination,
+                                   const TransferWindowConfig &config, const TransferWindowBounds &bounds,
+                                   std::vector<TransferBatchQuery> &queries);
 };

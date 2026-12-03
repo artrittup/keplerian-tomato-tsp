@@ -21,7 +21,7 @@ struct Reference
 
 using OpenOracle = int (*)(const orbit::Elements *, std::uint32_t, const Limits *, void **) noexcept;
 using CloseOracle = void (*)(void *) noexcept;
-using EvaluateOracle = int (*)(void *, const TransferQuery *, Reference *, std::uint32_t, std::uint32_t) noexcept;
+using EvaluateOracle = int (*)(void *, const TransferBatchQuery *, Reference *, std::uint32_t, std::uint32_t) noexcept;
 
 inline TransferResult authoritative(const Reference &reference)
 {
@@ -30,10 +30,10 @@ inline TransferResult authoritative(const Reference &reference)
 
 static_assert(sizeof(Reference) == 32 && offsetof(Reference, winner) == 12 &&
               offsetof(Reference, auditMismatch) == 28);
-static_assert(sizeof(TransferQuery) == 24 && offsetof(TransferQuery, departureDays) == 8 &&
-              offsetof(TransferQuery, flightDays) == 16);
+static_assert(sizeof(TransferBatchQuery) == 24 && offsetof(TransferBatchQuery, departureDays) == 8 &&
+              offsetof(TransferBatchQuery, flightDays) == 16);
 static_assert(sizeof(Limits) == 24 && sizeof(orbit::Elements) == 56);
 static_assert(std::is_standard_layout_v<Reference> && std::is_trivially_copyable_v<Reference> &&
-              std::is_standard_layout_v<TransferQuery> && std::is_trivially_copyable_v<TransferQuery> &&
+              std::is_standard_layout_v<TransferBatchQuery> && std::is_trivially_copyable_v<TransferBatchQuery> &&
               std::is_standard_layout_v<orbit::Elements> && sizeof(double) == 8);
 }

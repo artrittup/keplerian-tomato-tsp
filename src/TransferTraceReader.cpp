@@ -44,7 +44,7 @@ TransferTraceReader::TransferTraceReader(std::istream &input) : input_(input)
     }
 }
 
-std::size_t TransferTraceReader::read(TransferQuery *queries, std::size_t capacity)
+std::size_t TransferTraceReader::read(TransferBatchQuery *queries, std::size_t capacity)
 {
     if (capacity == 0) { return 0; }
     if (!queries) { throw std::invalid_argument("Trace read requires a query buffer"); }

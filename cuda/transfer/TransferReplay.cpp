@@ -68,7 +68,7 @@ struct Differences
         return std::abs(a-b) <= std::max(1e-6, 1e-11*std::max(std::abs(a),std::abs(b)));
     }
 
-    void compare(std::size_t row, const TransferQuery &q, const Summary &raw, const Reference &ref, Limits limits,
+    void compare(std::size_t row, const TransferBatchQuery &q, const Summary &raw, const Reference &ref, Limits limits,
                  std::string_view label = {})
     {
         const auto exact = authoritative(ref);
@@ -219,11 +219,11 @@ int run(Mode mode, const Problem &problem, const char *trace, const char *dll, s
         gpu = std::make_unique<Batch>(orbits,limits,capacity);
         s.gpuInit = elapsed(before);
     }
-    std::vector<TransferQuery> input(capacity);
+    std::vector<TransferBatchQuery> input(capacity);
     std::vector<Summary> results(capacity);
     std::vector<Reference> exact(capacity), retry(capacity);
     Fallback fallback(capacity);
-    const auto retryCpu = [&](const TransferQuery *queries, TransferResult *answers, std::size_t n)
+    const auto retryCpu = [&](const TransferBatchQuery *queries, TransferResult *answers, std::size_t n)
     {
         const auto before = Clock::now();
         cpu->evaluate(queries,retry.data(),n);
@@ -335,7 +335,7 @@ int fixtures(const Problem &problem, const char *path, const char *dll)
         std::istringstream row(line);
         std::string label, dv, strict, published;
         Limits limits{0,problem.maxDeltaV,problem.maxExceptionDeltaV};
-        TransferQuery q{0,1,0,0};
+        TransferBatchQuery q{0,1,0,0};
         if (!(row >> label >> limits.startDays >> q.departureDays >> q.flightDays >> dv >> strict >> published))
         {
             throw std::runtime_error("Malformed transfer fixture");
@@ -359,7 +359,7 @@ int fixtures(const Problem &problem, const char *path, const char *dll)
         s.gpuCalls += gpu.evaluate(&q,&result,1,1).orbitalCalls;
         s.observe(result);
         s.differences.compare(s.logical,q,result,ref,limits,label);
-        const auto rerun = [&](const TransferQuery *query, TransferResult *answer, std::size_t n)
+        const auto rerun = [&](const TransferBatchQuery *query, TransferResult *answer, std::size_t n)
         {
             Reference retry;
             cpu.evaluate(query,&retry,n);

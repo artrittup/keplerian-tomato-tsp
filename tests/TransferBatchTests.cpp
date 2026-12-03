@@ -41,7 +41,7 @@ void orderAndResults()
     const TransferBatchEvaluator &batch = cpu;
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     // Include physically evaluable queries outside the route's timing constraints.
-    const std::array<TransferQuery, 8> queries{{
+    const std::array<TransferBatchQuery, 8> queries{{
         {0, 1, -0.25, 0.5}, {1, 0, 10.0, 0.75}, {0, 1, -0.25, 0.5},
         {3, 1, 0.0, 0.5}, {0, 1, nan, 0.5}, {1, 0, 0.0, -0.0},
         {0, 1, 0.0, 1e20}, {0, 2, 1.0, 1e-18}
@@ -68,7 +68,7 @@ void orderAndResults()
 void budget()
 {
     const CpuTransferBatch batch(makeProblem());
-    const std::array<TransferQuery, 4> queries{{
+    const std::array<TransferBatchQuery, 4> queries{{
         {0, 1, 0.0, 0.0}, {1, 0, 0.0, 0.5}, {1, 0, 0.0, 0.5}, {0, 1, 1.0, 0.5}
     }};
     const TransferResult sentinel{TransferStatus::NumericalFailure, -1.0};
@@ -104,7 +104,7 @@ void snapshot()
 {
     auto problem = makeProblem();
     const CpuTransferBatch batch(problem);
-    const TransferQuery query{0, 1, -0.0, 0.5};
+    const TransferBatchQuery query{0, 1, -0.0, 0.5};
     const auto expected = TransferSolver::evaluate(problem, query.source, query.destination,
                                                    query.departureDays, query.flightDays);
     problem.tomatoes.clear();

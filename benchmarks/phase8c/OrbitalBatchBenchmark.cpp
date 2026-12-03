@@ -62,7 +62,7 @@ Options parseOptions(int argc, char **argv)
     return options;
 }
 
-TransferResult evaluateScalar(const Problem &problem, const TransferQuery &query)
+TransferResult evaluateScalar(const Problem &problem, const TransferBatchQuery &query)
 {
     return TransferSolver::evaluate(problem, query.source, query.destination, query.departureDays, query.flightDays);
 }
@@ -104,7 +104,7 @@ ReplayStats replay(TransferTraceReader &trace, const Problem &problem, const Opt
 {
     const std::size_t callsPerRecord = options.mode == Mode::Verify ? 2 : 1;
     const auto capacity = std::min(options.batchSize, options.maxCalls / callsPerRecord);
-    std::vector<TransferQuery> queries(capacity);
+    std::vector<TransferBatchQuery> queries(capacity);
     std::vector<TransferResult> results(capacity);
     const CpuTransferBatch batch(problem);
     ReplayStats stats;

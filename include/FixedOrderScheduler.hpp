@@ -72,5 +72,7 @@ class FixedOrderScheduler
 public:
     // Build one strict table without a schedule as input, then run both decoders on it.
     static FixedOrderExperiment compare(const Problem &problem, const std::vector<int> &order,
-                                        const FixedOrderConfig &config = {});
+                                        const FixedOrderConfig &config = {},
+                                        const TransferBatchEvaluator *backend = nullptr,
+                                        std::size_t batchCapacity = 65536);
 };

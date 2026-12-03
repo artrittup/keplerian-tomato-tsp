@@ -41,7 +41,7 @@ struct Oracle
         planets.swap(prepared);
     }
 
-    Reference evaluate(TransferQuery q, bool detailed)
+    Reference evaluate(TransferBatchQuery q, bool detailed)
     {
         const auto exact = TransferSolver::evaluate(problem, q.source, q.destination, q.departureDays, q.flightDays);
         Reference answer{exact.deltaVMps, static_cast<std::uint32_t>(exact.status), lambert::noWinner, {}, 0, 0};
@@ -111,7 +111,7 @@ extern "C" __declspec(dllexport) void kttsp_close_v1(void *opaque) noexcept
     delete static_cast<Oracle *>(opaque);
 }
 
-extern "C" __declspec(dllexport) int kttsp_evaluate_v1(void *opaque, const TransferQuery *queries,
+extern "C" __declspec(dllexport) int kttsp_evaluate_v1(void *opaque, const TransferBatchQuery *queries,
     Reference *out, std::uint32_t count, std::uint32_t detailed) noexcept
 {
     if (!opaque || (count && (!queries || !out))) { return 1; }
