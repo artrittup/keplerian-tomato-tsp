@@ -6,7 +6,7 @@ Language: C++
 
 This project focuses on solving the Keplerian Tomato Traveling Salesperson Problem using algorithmic and metaheuristic approaches.
 
-The optimizer runs on the CPU. Interactive OpenGL visualization is planned.
+The optimizer runs on the CPU with optional hybrid CUDA evaluation. The separate OpenGL smoke application verifies the graphics environment for the planned mission viewer. [OpenGL setup](docs/opengl-setup.md)
 
 The standalone CUDA toolchain smoke test targets `sm_89`. [Windows setup and smoke test](docs/cuda-smoke-test.md)
 
@@ -22,6 +22,7 @@ The standalone combined CUDA evaluator keeps propagated endpoints on-device and 
 | --- | --- |
 | `src/` and `include/` | CPU baseline, instance and solution models, orbital solver, transfer cache and evidence matrix, fragment assembly, scheduling, and strict validation |
 | `cuda/` | CUDA smoke test, FP64 propagation and Lambert evaluation, and optional optimizer worker |
+| `visualization/` | Optional C++17 OpenGL graphics smoke application |
 | `experiments/search/` | Beam search, graph search, and their partial-route and time-expanded graph support |
 | `experiments/order/` | Standalone experiment drivers for fixed-order scheduling, permutation screening, and fragment assembly |
 | `tests/` and `tests/fixtures/` | Unit and integration tests, orbital numerical references, and the independently generated CPU schedule |

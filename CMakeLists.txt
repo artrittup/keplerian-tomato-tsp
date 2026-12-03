@@ -134,6 +134,11 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
 endif()
 
 include(CTest)
+option(KTTSP_ENABLE_OPENGL_VISUALIZATION "Build the optional OpenGL visualization smoke application" OFF)
+if(KTTSP_ENABLE_OPENGL_VISUALIZATION)
+    add_subdirectory(visualization)
+endif()
+
 option(KTTSP_ENABLE_CPU_BASELINE_REPLAY "Enable the long ESA easy end-to-end CPU replay test" OFF)
 set(KTTSP_CUDA_OPTIMIZER_WORKER "" CACHE FILEPATH "Optional CUDA worker DLL to test hybrid optimizer replay")
 
