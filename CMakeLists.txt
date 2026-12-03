@@ -85,6 +85,9 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
     target_link_libraries(orbital_propagation_reference PRIVATE
         transfer_trace_reader Keplerian_toolbox::keplerian_toolbox
     )
+    add_executable(lambert_reference EXCLUDE_FROM_ALL benchmarks/phase8e/LambertReference.cpp src/Problem.cpp)
+    target_link_libraries(lambert_reference PRIVATE transfer_trace_reader Keplerian_toolbox::keplerian_toolbox)
+    set_target_properties(lambert_reference PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lambert")
     set_target_properties(orbital_batch_benchmark PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/orbital-batch"
     )
@@ -96,6 +99,7 @@ if(KTTSP_ENABLE_TRANSFER_SOLVER)
         copy_pykep_runtime(keplerian_tsp)
         copy_pykep_runtime(orbital_batch_benchmark)
         copy_pykep_runtime(orbital_propagation_reference)
+        copy_pykep_runtime(lambert_reference)
         set_target_properties(fixed_order_schedule PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-order"
         )

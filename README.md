@@ -12,6 +12,8 @@ The standalone CUDA toolchain smoke test targets `sm_89`. [Windows setup and smo
 
 The standalone FP64 CUDA propagator evaluates orbital endpoint states in batches. [CUDA propagation and PyKEP comparison](docs/cuda-propagation.md)
 
+The standalone CUDA Lambert solver evaluates both directions and multi-revolution branches using supplied endpoints. [CUDA Lambert tests and benchmark](docs/cuda-lambert.md)
+
 ## Project structure
 
 | Directory | Contents |
