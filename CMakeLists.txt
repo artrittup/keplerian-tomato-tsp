@@ -305,7 +305,7 @@ if(BUILD_TESTING)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CpuBaselineRegression.cmake"
             )
         endforeach()
-        foreach(test_case IN ITEMS matrix cache schedule)
+        foreach(test_case IN ITEMS matrix adaptive_matrix cache schedule)
             add_test(NAME optimizer_batch_${test_case} COMMAND optimizer_batch_tests ${test_case})
         endforeach()
         if(WIN32 AND KTTSP_CUDA_OPTIMIZER_WORKER)
@@ -316,6 +316,13 @@ if(BUILD_TESTING)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CpuBaselineRegression.cmake"
             )
             set_tests_properties(cuda_optimizer_easy_replay PROPERTIES LABELS "cuda;long" RUN_SERIAL TRUE TIMEOUT 300)
+            add_test(NAME cuda_optimizer_adaptive_matrix_replay COMMAND "${CMAKE_COMMAND}"
+                "-DPROGRAM=$<TARGET_FILE:cpu_baseline>" -DMODE=replay -DADAPTIVE_MATRIX=ON
+                "-DWORKER=${KTTSP_CUDA_OPTIMIZER_WORKER}"
+                "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cuda-adaptive-matrix-tests"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CpuBaselineRegression.cmake"
+            )
+            set_tests_properties(cuda_optimizer_adaptive_matrix_replay PROPERTIES LABELS "cuda;long" RUN_SERIAL TRUE TIMEOUT 600)
         endif()
         if(KTTSP_ENABLE_CPU_BASELINE_REPLAY)
             add_test(NAME cpu_baseline_easy_replay COMMAND "${CMAKE_COMMAND}"

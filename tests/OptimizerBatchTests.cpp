@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
 #include <string_view>
 
@@ -58,7 +59,7 @@ bool sameCache(const TransferCacheStats &a, const TransferCacheStats &b)
            std::tie(b.hits, b.misses, b.solverCalls, b.budgetDenials, b.evictions, b.entries);
 }
 
-void matrix()
+void matrix(MatrixBatching mode)
 {
     const auto problem = circular();
     // Cover a partial pair traversal, a truncated coarse grid, and adaptive refinement.
@@ -70,12 +71,19 @@ void matrix()
             const TransferEvidenceConfig config{budget, 100, 2};
             TransferEvidenceMatrix scalar(problem, config), batched(problem, config);
             scalar.sampleAll(bounds);
-            batched.sampleAll(bounds, &backend, 25);
+            batched.sampleAll(bounds, &backend, 25, mode);
             require(!backend.batches.empty(), "Matrix never called the batch evaluator");
+            if (mode == MatrixBatching::Adaptive)
+            {
+                require(*std::max_element(backend.batches.begin(), backend.batches.end()) <= 25,
+                        "Matrix wave exceeded capacity");
+                require(std::accumulate(backend.batches.begin(), backend.batches.end(), std::size_t{}) ==
+                        scalar.stats().solverCalls, "Adaptive wave evaluated an extra query");
+            }
             // A second pass may encounter keys from the first pass and must use the scalar cache path.
             const auto dispatches = backend.batches.size();
             scalar.sampleAll(bounds);
-            batched.sampleAll(bounds, &backend, 25);
+            batched.sampleAll(bounds, &backend, 25, mode);
             require(backend.batches.size() == dispatches, "Sampled matrix dispatched uncertain cache misses");
             require(sameCache(scalar.stats(), batched.stats()), "Matrix batching changed the logical cache work");
             for (std::size_t from = 0; from < 3; ++from)
@@ -154,7 +162,8 @@ int main(int argc, char *argv[])
     {
         if (argc != 2) { return 1; }
         const std::string_view mode = argv[1];
-        if (mode == "matrix") { matrix(); }
+        if (mode == "matrix") { matrix(MatrixBatching::Coarse); }
+        else if (mode == "adaptive_matrix") { matrix(MatrixBatching::Adaptive); }
         else if (mode == "cache") { cache(); }
         else if (mode == "schedule") { schedule(); }
         else { return 1; }

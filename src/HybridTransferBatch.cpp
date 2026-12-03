@@ -51,8 +51,8 @@ private:
 
 struct HybridTransferBatch::Impl
 {
-    Impl(const Problem &p, std::size_t batchCapacity, std::size_t cutoff)
-        : problem(p), capacity(batchCapacity), minimum(cutoff), summaries(batchCapacity), verify(batchCapacity)
+    Impl(const Problem &p, std::size_t batchCapacity, std::size_t cutoff, std::size_t matrixCutoff)
+        : problem(p), capacity(batchCapacity), minimum{matrixCutoff, cutoff}, summaries(batchCapacity), verify(batchCapacity)
     {}
     ~Impl()
     {
@@ -63,7 +63,8 @@ struct HybridTransferBatch::Impl
     }
 
     const Problem problem;
-    const std::size_t capacity, minimum;
+    const std::size_t capacity;
+    const std::array<std::size_t, 2> minimum;
     std::vector<cuda_transfer::Summary> summaries;
     cuda_transfer::Fallback verify;
     Measurements stages[2];
@@ -78,17 +79,18 @@ struct HybridTransferBatch::Impl
 };
 
 HybridTransferBatch::HybridTransferBatch(const Problem &problem, const std::filesystem::path &worker,
-                                         std::size_t capacity, std::size_t minimumGpuQueries)
+                                         std::size_t capacity, std::size_t minimumGpuQueries, std::size_t matrixMinimumGpuQueries)
 {
     const auto start = Clock::now();
     if (capacity == 0 || capacity > 262144 ||
         minimumGpuQueries == 0 || minimumGpuQueries > capacity ||
+        matrixMinimumGpuQueries == 0 || matrixMinimumGpuQueries > capacity ||
         problem.tomatoes.size() > std::numeric_limits<std::uint32_t>::max())
     {
         throw std::invalid_argument("Invalid CUDA optimizer batch configuration");
     }
 #ifdef _WIN32
-    impl_ = std::make_unique<Impl>(problem, capacity, minimumGpuQueries);
+    impl_ = std::make_unique<Impl>(problem, capacity, minimumGpuQueries, matrixMinimumGpuQueries);
     auto &p = *impl_;
     p.module = LoadLibraryExW(std::filesystem::absolute(worker).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!p.module)
@@ -120,7 +122,7 @@ HybridTransferBatch::HybridTransferBatch(const Problem &problem, const std::file
 
 HybridTransferBatch::~HybridTransferBatch() = default;
 
-std::size_t HybridTransferBatch::minimumPreferredBatch() const noexcept { return impl_->minimum; }
+std::size_t HybridTransferBatch::minimumPreferredBatch() const noexcept { return impl_->minimum[impl_->stage]; }
 
 TransferBatchProgress HybridTransferBatch::evaluate(const TransferBatchQuery *queries, TransferResult *results,
                                                      std::size_t count, std::size_t callAllowance) const
@@ -141,7 +143,7 @@ TransferBatchProgress HybridTransferBatch::evaluate(const TransferBatchQuery *qu
     {
         const auto n = std::min(total - offset, p.capacity);
         const auto start = Clock::now();
-        if (n < p.minimum)
+        if (n < minimumPreferredBatch())
         {
             cpu(queries + offset, results + offset, n);
             stats.cpuDispatch += n;

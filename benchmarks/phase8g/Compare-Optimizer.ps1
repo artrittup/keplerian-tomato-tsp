@@ -5,11 +5,15 @@ param(
     [string]$Instance = "data/easy.kttsp",
     [ValidateRange(1, 20)][int]$Repetitions = 3,
     [ValidateRange(1, 262144)][int]$BatchCapacity = 65536,
-    [ValidateRange(1, 262144)][int]$MinimumGpuBatch = 65536
+    [ValidateRange(1, 262144)][int]$MinimumGpuBatch = 65536,
+    [ValidateSet("coarse", "adaptive")][string]$MatrixBatching = "coarse",
+    [ValidateRange(1, 262144)][int]$MatrixMinimumGpuBatch = $MinimumGpuBatch
 )
 
 $ErrorActionPreference = "Stop"
-if ($MinimumGpuBatch -gt $BatchCapacity) { throw "GPU minimum exceeds batch capacity" }
+if ($MinimumGpuBatch -gt $BatchCapacity -or $MatrixMinimumGpuBatch -gt $BatchCapacity) {
+    throw "GPU minimum exceeds batch capacity"
+}
 if (Test-Path -LiteralPath $OutputDirectory) { throw "Use a fresh output directory" }
 $Optimizer = (Resolve-Path -LiteralPath $Optimizer).Path
 $Worker = (Resolve-Path -LiteralPath $Worker).Path
@@ -23,7 +27,8 @@ $rows = foreach ($index in 0..($Repetitions - 1)) {
         $arguments = @("solve", $Instance, "$prefix.sol", "--backend", $mode)
         if ($mode -eq "hybrid") {
             $arguments += @("--cuda-worker", $Worker, "--batch-capacity", $BatchCapacity,
-                            "--gpu-min-batch", $MinimumGpuBatch)
+                            "--gpu-min-batch", $MinimumGpuBatch, "--matrix-batching", $MatrixBatching,
+                            "--matrix-gpu-min-batch", $MatrixMinimumGpuBatch)
         }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         & $Optimizer @arguments > "$prefix.log"

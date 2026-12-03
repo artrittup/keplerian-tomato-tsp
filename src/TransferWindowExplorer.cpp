@@ -90,46 +90,125 @@ auto timingKey(double departure, double flight)
 class Search
 {
 public:
-    Search(TransferCache &cache, std::size_t from, std::size_t to, const TransferWindowConfig &config,
-           SearchDomain domain, const PreparedWindowSamples *prepared)
-        : cache_(cache), from_(from), to_(to), config_(config), domain_(domain), before_(cache.stats()),
-          limit_(before_.solverCalls + std::min(config.maxEvaluations,
-                   std::numeric_limits<std::size_t>::max() - before_.solverCalls)), prepared_(prepared)
+    Search(const Problem &problem, std::size_t from, std::size_t to, const TransferWindowConfig &config,
+           SearchDomain domain) : problem_(problem), from_(from), to_(to), config_(config), domain_(domain) {}
+
+    TransferWindowResult run(TransferCache &cache, const PreparedWindowSamples *prepared)
     {
+        const auto before = cache.stats();
+        const auto limit = callLimit(before.solverCalls);
+        std::size_t used = 0;
+        const auto evaluate = [&](const TransferQuery &query, unsigned depth)
+        {
+            if (depth == 0 && prepared && used < prepared->count)
+            {
+                if (!matches(query, prepared->queries[used])) { throw std::logic_error("Out-of-order coarse query"); }
+                return cache.evaluatePrepared(query, limit, prepared->results[used++]);
+            }
+            return cache.evaluate(query, limit);
+        };
+        const auto visit = [&](const Cell &cell)
+        {
+            if (finished()) { return false; }
+            visitCell(cell, evaluate);
+            return true;
+        };
+        visitCoarse(visit);
+        if (prepared && used != prepared->count) { throw std::logic_error("Unused prepared coarse window queries"); }
+        while (!finished() && visitSplit(visit)) {}
+        return complete(before, cache.stats());
     }
 
-    TransferWindowResult run()
+    void prepareWave(std::vector<TransferBatchQuery> &wave, bool coarse)
     {
-        coarse();
-        if (prepared_ && used_ != prepared_->count) { throw std::logic_error("Unused prepared coarse window queries"); }
-        for (std::size_t split = 0; !finished(); ++split)
+        if (exhausted_ || finished()) { return; }
+        first_ = wave.size();
+        auto attempts = result_.stats.coarseSamples + result_.stats.refinementSamples;
+        const auto visit = [&](const Cell &cell)
         {
-            const auto next = split % 4 == 3 ? takeCell(shallowest_) : takeCell(best_);
-            if (!next)
+            if (attempts == config_.maxSamples) { return false; }
+            ++attempts;
+            ready_.push_back(cell);
+            const auto query = domain_.queryAt(from_, to_, cell.u, cell.v);
+            if (!query) { return true; }
+            const auto key = timingKey(query->departureDays, query->flightDays);
+            if (scores_.find(key) != scores_.end() ||
+                std::any_of(wave.begin() + first_, wave.end(), [&](const auto &other) { return matches(*query, other); }))
             {
-                break;
+                return true;
             }
-            const Cell parent = cells_[*next];
-            cells_[*next].pending = false;
-            const double offset = parent.halfWidth / 2.0;
-            for (const double u : {parent.u - offset, parent.u + offset})
+            // Keep the attempted request for the original budget-denial bookkeeping.
+            if (tape_.size() + (wave.size() - first_) == config_.maxEvaluations) { return false; }
+            wave.push_back({static_cast<std::uint32_t>(from_), static_cast<std::uint32_t>(to_),
+                            query->departureDays, query->flightDays});
+            return true;
+        };
+        if (coarse) { visitCoarse(visit); }
+        else { exhausted_ = !visitSplit(visit); }
+        last_ = wave.size();
+    }
+
+    bool acceptWave(const std::vector<TransferBatchQuery> &wave, const std::vector<TransferResult> &results)
+    {
+        auto slot = first_;
+        const auto evaluate = [&](const TransferQuery &query, unsigned) -> std::optional<TransferResult>
+        {
+            if (slot == last_)
             {
-                for (const double v : {parent.v - offset, parent.v + offset})
-                {
-                    if (finished())
-                    {
-                        break;
-                    }
-                    visitCell(u, v, offset, parent.depth + 1);
-                }
+                if (tape_.size() != config_.maxEvaluations) { throw std::logic_error("Missing planned window query"); }
+                denied_ = query;
+                return std::nullopt;
+            }
+            if (!matches(query, wave[slot])) { throw std::logic_error("Out-of-order window wave query"); }
+            tape_.push_back({wave[slot], results[slot]});
+            return results[slot++];
+        };
+        if (ready_.empty()) { return !exhausted_ && !finished(); }
+        for (const auto &cell : ready_) { visitCell(cell, evaluate); }
+        ready_.clear();
+        if (slot != last_) { throw std::logic_error("Unused window wave query"); }
+        return !exhausted_ && !finished();
+    }
+
+    TransferWindowResult commit(TransferCache &cache)
+    {
+        const auto before = cache.stats();
+        const auto limit = callLimit(before.solverCalls);
+        for (const auto &entry : tape_)
+        {
+            const auto &q = entry.query;
+            if (!cache.evaluatePrepared({q.source, q.destination, q.departureDays, q.flightDays}, limit, entry.result))
+            {
+                throw std::logic_error("Window wave exceeded its original budget");
             }
         }
+        if (denied_ && cache.evaluate(*denied_, limit)) { throw std::logic_error("Missing window wave budget denial"); }
+        const auto after = cache.stats();
+        if (after.solverCalls - before.solverCalls != tape_.size() || after.hits != before.hits)
+        {
+            throw std::logic_error("Window waves require untouched directed pairs");
+        }
+        return complete(before, after);
+    }
 
-        const auto after = cache_.stats();
-        result_.stats.solverCalls = after.solverCalls - before_.solverCalls;
-        result_.stats.cacheHits = after.hits - before_.hits;
-        result_.stats.cacheMisses = after.misses - before_.misses;
-        result_.stats.budgetDenials = after.budgetDenials - before_.budgetDenials;
+private:
+    static bool matches(const TransferQuery &query, const TransferBatchQuery &expected)
+    {
+        return query.source == expected.source && query.destination == expected.destination &&
+               timingKey(query.departureDays, query.flightDays) == timingKey(expected.departureDays, expected.flightDays);
+    }
+
+    std::size_t callLimit(std::size_t alreadyUsed) const
+    {
+        return alreadyUsed + std::min(config_.maxEvaluations, std::numeric_limits<std::size_t>::max() - alreadyUsed);
+    }
+
+    TransferWindowResult complete(const TransferCacheStats &before, const TransferCacheStats &after)
+    {
+        result_.stats.solverCalls = after.solverCalls - before.solverCalls;
+        result_.stats.cacheHits = after.hits - before.hits;
+        result_.stats.cacheMisses = after.misses - before.misses;
+        result_.stats.budgetDenials = after.budgetDenials - before.budgetDenials;
         std::sort(result_.opportunities.begin(), result_.opportunities.end(), [](const auto &a, const auto &b)
         {
             return std::tie(a.deltaVMps, a.query.departureDays, a.query.flightDays) <
@@ -138,7 +217,6 @@ public:
         return std::move(result_);
     }
 
-private:
     bool finished()
     {
         if (result_.stop == TransferWindowStop::EvaluationLimit)
@@ -153,7 +231,8 @@ private:
         return false;
     }
 
-    double sample(double u, double v, unsigned depth)
+    template <class Evaluate>
+    double sample(double u, double v, unsigned depth, const Evaluate &evaluate)
     {
         auto &stats = result_.stats;
         ++(depth == 0 ? stats.coarseSamples : stats.refinementSamples);
@@ -169,20 +248,7 @@ private:
             ++stats.duplicateSamples;
             return previous->second;
         }
-        const auto transfer = [&]()
-        {
-            if (depth == 0 && prepared_ && used_ < prepared_->count)
-            {
-                const auto &expected = prepared_->queries[used_];
-                if (expected.source != from_ || expected.destination != to_ ||
-                    timingKey(expected.departureDays, expected.flightDays) != key)
-                {
-                    throw std::logic_error("Prepared window query is out of order");
-                }
-                return cache_.evaluatePrepared(*query, limit_, prepared_->results[used_++]);
-            }
-            return cache_.evaluate(*query, limit_);
-        }();
+        const auto transfer = evaluate(*query, depth);
         if (!transfer)
         {
             result_.stop = TransferWindowStop::EvaluationLimit;
@@ -201,7 +267,7 @@ private:
         {
             result_.lowestDeltaVMps = cost;
         }
-        const auto cls = classifyDeltaV(cache_.problem(), cost, config_.policy);
+        const auto cls = classifyDeltaV(problem_, cost, config_.policy);
         if (cls != DeltaVClassification::Infeasible)
         {
             result_.opportunities.push_back({*query, query->departureDays + query->flightDays, cost, cls});
@@ -209,27 +275,44 @@ private:
         return cost;
     }
 
-    void visitCell(double u, double v, double halfWidth, unsigned depth)
+    template <class Evaluate>
+    void visitCell(const Cell &cell, const Evaluate &evaluate)
     {
-        const double score = sample(u, v, depth);
-        if (depth < config_.refinementLevels)
+        const double score = sample(cell.u, cell.v, cell.depth, evaluate);
+        if (cell.halfWidth != 0.0 && cell.depth < config_.refinementLevels)
         {
             const auto id = cells_.size();
-            cells_.push_back({u, v, halfWidth, depth});
+            cells_.push_back(cell);
             best_.emplace(score, id);
-            shallowest_.emplace(depth, id);
+            shallowest_.emplace(cell.depth, id);
         }
     }
 
-    void coarse()
+    template <class Visitor>
+    void visitCoarse(const Visitor &visit)
     {
         coarsePoints(domain_, config_.coarseDivisions, [&](double u, double v, double halfWidth)
         {
-            if (finished()) { return false; }
-            if (halfWidth == 0.0) { sample(u, v, 0); }
-            else { visitCell(u, v, halfWidth, 0); }
-            return true;
+            return visit(Cell{u, v, halfWidth, 0});
         });
+    }
+
+    template <class Visitor>
+    bool visitSplit(const Visitor &visit)
+    {
+        const auto next = split_++ % 4 == 3 ? takeCell(shallowest_) : takeCell(best_);
+        if (!next) { return false; }
+        const Cell parent = cells_[*next];
+        cells_[*next].pending = false;
+        const double offset = parent.halfWidth / 2.0;
+        for (const double u : {parent.u - offset, parent.u + offset})
+        {
+            for (const double v : {parent.v - offset, parent.v + offset})
+            {
+                if (!visit(Cell{u, v, offset, parent.depth + 1})) { return true; }
+            }
+        }
+        return true;
     }
 
     template <class Queue>
@@ -251,20 +334,23 @@ private:
     using CellQueue = std::priority_queue<std::pair<Rank, std::size_t>,
                                           std::vector<std::pair<Rank, std::size_t>>, std::greater<>>;
 
-    TransferCache &cache_;
+    const Problem &problem_;
     std::size_t from_;
     std::size_t to_;
-    const TransferWindowConfig &config_;
+    const TransferWindowConfig config_;
     SearchDomain domain_;
-    TransferCacheStats before_;
-    std::size_t limit_;
-    const PreparedWindowSamples *prepared_;
-    std::size_t used_ = 0;
+    std::size_t split_ = 0;
     TransferWindowResult result_;
     std::map<std::pair<std::uint64_t, std::uint64_t>, double> scores_;
     std::vector<Cell> cells_;
     CellQueue<double> best_;
     CellQueue<unsigned> shallowest_;
+    struct Evaluation { TransferBatchQuery query; TransferResult result; };
+    std::vector<Evaluation> tape_;
+    std::vector<Cell> ready_;
+    std::optional<TransferQuery> denied_;
+    std::size_t first_ = 0, last_ = 0;
+    bool exhausted_ = false;
 };
 
 std::optional<SearchDomain> searchDomain(const Problem &problem, std::size_t source, std::size_t destination,
@@ -311,7 +397,7 @@ TransferWindowResult TransferWindowExplorer::explore(TransferCache &cache, std::
     TransferWindowResult result;
     const auto domain = searchDomain(cache.problem(), source, destination, config, bounds, result.stop);
     if (!domain) { return result; }
-    return Search(cache, source, destination, config, *domain, prepared).run();
+    return Search(cache.problem(), source, destination, config, *domain).run(cache, prepared);
 }
 
 void TransferWindowExplorer::appendCoarseMisses(const Problem &problem, std::uint32_t source, std::uint32_t destination,
@@ -334,4 +420,63 @@ void TransferWindowExplorer::appendCoarseMisses(const Problem &problem, std::uin
         }
         return true;
     });
+}
+
+std::vector<TransferWindowResult> TransferWindowExplorer::exploreIndependent(TransferCache &cache,
+    const std::vector<TransferWindowPair> &pairs, const TransferWindowBounds &bounds,
+    const TransferBatchEvaluator &backend, std::size_t capacity)
+{
+    if (capacity == 0) { throw std::invalid_argument("Window wave capacity must be positive"); }
+    std::vector<TransferWindowResult> output(pairs.size());
+    std::vector<std::optional<Search>> searches(pairs.size());
+    std::set<std::pair<std::uint32_t, std::uint32_t>> seen;
+    for (std::size_t i = 0; i < pairs.size(); ++i)
+    {
+        const auto &p = pairs[i];
+        if (!seen.emplace(p.source, p.destination).second)
+        {
+            throw std::invalid_argument("Window waves require distinct directed pairs");
+        }
+        const auto domain = searchDomain(cache.problem(), p.source, p.destination, p.config, bounds, output[i].stop);
+        if (output[i].stop == TransferWindowStop::InvalidInput)
+        {
+            throw std::invalid_argument("Invalid transfer sampling domain");
+        }
+        if (domain) { searches[i].emplace(cache.problem(), p.source, p.destination, p.config, *domain); }
+    }
+    std::vector<TransferBatchQuery> wave;
+    std::vector<TransferResult> results;
+    bool active;
+    bool coarse = true;
+    do
+    {
+        wave.clear();
+        for (auto &search : searches)
+        {
+            if (search) { search->prepareWave(wave, coarse); }
+        }
+        results.resize(wave.size());
+        for (std::size_t at = 0; at < wave.size();)
+        {
+            const auto count = std::min(wave.size() - at, capacity);
+            const auto progress = backend.evaluate(wave.data() + at, results.data() + at, count, count);
+            if (progress.completed != count || progress.orbitalCalls != count)
+            {
+                throw std::runtime_error("Window wave did not return every planned result");
+            }
+            at += count;
+        }
+        active = false;
+        for (auto &search : searches)
+        {
+            if (search && search->acceptWave(wave, results)) { active = true; }
+        }
+        coarse = false;
+    }
+    while (active);
+    for (std::size_t i = 0; i < searches.size(); ++i)
+    {
+        if (searches[i]) { output[i] = searches[i]->commit(cache); }
+    }
+    return output;
 }

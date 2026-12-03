@@ -38,6 +38,9 @@ struct Config
     fs::path matrixReport;
     std::size_t batchCapacity = 65536;
     std::size_t minimumGpuQueries = 65536;
+    MatrixBatching matrixBatching = MatrixBatching::Coarse;
+    std::optional<std::size_t> matrixMinimumGpuQueries;
+    std::size_t matrixCutoff() const { return matrixMinimumGpuQueries.value_or(minimumGpuQueries); }
 };
 
 template <class T>
@@ -88,6 +91,11 @@ Config readConfig(int argc, char *argv[])
         else if (flag == "--cuda-stages" && (value == "matrix" || value == "all")) { c.cudaScheduling = value == "all"; }
         else if (flag == "--batch-capacity") { c.batchCapacity = number<std::size_t>(flag, value); }
         else if (flag == "--gpu-min-batch") { c.minimumGpuQueries = number<std::size_t>(flag, value); }
+        else if (flag == "--matrix-gpu-min-batch") { c.matrixMinimumGpuQueries = number<std::size_t>(flag, value); }
+        else if (flag == "--matrix-batching" && (value == "coarse" || value == "adaptive"))
+        {
+            c.matrixBatching = value == "adaptive" ? MatrixBatching::Adaptive : MatrixBatching::Coarse;
+        }
         else if (flag == "--profile" && (value == "on" || value == "off")) { c.profile = value == "on"; }
         else if (flag == "--schedule-cache-index" && (value == "tree" || value == "hash"))
         {
@@ -102,7 +110,8 @@ Config readConfig(int argc, char *argv[])
     {
         throw std::invalid_argument("Configuration outside the supported range");
     }
-    if (c.hybrid && (c.cudaWorker.empty() || c.minimumGpuQueries == 0 || c.minimumGpuQueries > c.batchCapacity))
+    if (c.hybrid && (c.cudaWorker.empty() || c.minimumGpuQueries == 0 || c.minimumGpuQueries > c.batchCapacity ||
+                     c.matrixCutoff() == 0 || c.matrixCutoff() > c.batchCapacity))
     {
         throw std::invalid_argument("Hybrid mode requires --cuda-worker and a positive GPU minimum within batch capacity");
     }
@@ -234,7 +243,9 @@ void printConfig(const Config &c, std::size_t count)
     if (c.hybrid)
     {
         std::cout << "config.cuda_stages=" << (c.cudaScheduling ? "all" : "matrix")
-                  << "\nconfig.batch_capacity=" << c.batchCapacity << "\nconfig.gpu_min_batch=" << c.minimumGpuQueries << '\n';
+                  << "\nconfig.batch_capacity=" << c.batchCapacity << "\nconfig.gpu_min_batch=" << c.minimumGpuQueries
+                  << "\nconfig.matrix_gpu_min_batch=" << c.matrixCutoff()
+                  << "\nconfig.matrix_batching=" << (c.matrixBatching == MatrixBatching::Coarse ? "coarse" : "adaptive") << '\n';
     }
 }
 
@@ -282,12 +293,12 @@ int solve(const Problem &problem, const fs::path &output, const Config &config, 
     OrbitalDiagnostics diagnostics(config.profile, config.trace);
     std::unique_ptr<HybridTransferBatch> hybrid;
     if (config.hybrid) { hybrid = std::make_unique<HybridTransferBatch>(problem, config.cudaWorker, config.batchCapacity,
-                                                                        config.minimumGpuQueries); }
+                                                                        config.minimumGpuQueries, config.matrixCutoff()); }
     const auto beginSampling = Clock::now();
     TransferEvidenceMatrix matrix(problem, config.evidence);
     TransferWindowBounds bounds;
     bounds.maximumFlight = config.flightCap;
-    matrix.sampleAll(bounds, hybrid.get(), config.batchCapacity);
+    matrix.sampleAll(bounds, hybrid.get(), config.batchCapacity, config.matrixBatching);
     const auto sampled = Clock::now();
     if (!config.matrixReport.empty()) { writeMatrixReport(config.matrixReport, matrix, count); }
     const auto beginAssembly = Clock::now();
@@ -399,7 +410,8 @@ void usage(std::ostream &out)
            "         --bands N --refinement-percent N --flight-scale DAYS --cache-capacity N\n"
            "         --schedule-cache-index tree|hash --trace FILE --profile on|off --matrix-report FILE\n"
            "         --backend cpu|hybrid --cuda-worker DLL --cuda-stages matrix|all\n"
-           "         --batch-capacity N --gpu-min-batch N\n";
+           "         --batch-capacity N --gpu-min-batch N\n"
+           "         --matrix-batching coarse|adaptive --matrix-gpu-min-batch N\n";
 }
 }
 

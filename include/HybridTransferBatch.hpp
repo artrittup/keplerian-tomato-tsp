@@ -13,7 +13,7 @@ class HybridTransferBatch final : public TransferBatchEvaluator
 {
 public:
     HybridTransferBatch(const Problem &problem, const std::filesystem::path &worker,
-                        std::size_t capacity, std::size_t minimumGpuQueries);
+                        std::size_t capacity, std::size_t minimumGpuQueries, std::size_t matrixMinimumGpuQueries);
     ~HybridTransferBatch() override;
 
     std::size_t minimumPreferredBatch() const noexcept override;

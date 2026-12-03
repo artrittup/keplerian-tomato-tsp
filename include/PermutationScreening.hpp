@@ -58,6 +58,8 @@ struct TransferEvidenceConfig
     std::size_t cacheCapacity = 32768;
 };
 
+enum class MatrixBatching { Coarse, Adaptive };
+
 class TransferEvidenceMatrix
 {
 public:
@@ -66,7 +68,7 @@ public:
 
     // Split the remaining shared call budget across all directed non-self pairs, independently of any order.
     void sampleAll(const TransferWindowBounds &bounds = {}, const TransferBatchEvaluator *backend = nullptr,
-                   std::size_t batchCapacity = 65536);
+                   std::size_t batchCapacity = 65536, MatrixBatching batching = MatrixBatching::Coarse);
     TransferWindowStats samplePair(std::size_t source, std::size_t destination, std::size_t callAllowance,
                                    const TransferWindowBounds &bounds = {});
     const PairEvidence &at(std::size_t source, std::size_t destination) const;
@@ -77,6 +79,8 @@ private:
     std::size_t index(std::size_t source, std::size_t destination) const;
     TransferWindowStats samplePair(std::size_t source, std::size_t destination, std::size_t callAllowance,
                                    const TransferWindowBounds &bounds, const PreparedWindowSamples *prepared);
+    void sampleAdaptive(const TransferWindowBounds &bounds, const TransferBatchEvaluator &backend,
+                        std::size_t batchCapacity, std::size_t quota, std::size_t extra);
 
     const std::size_t maxOrbitalCalls_;
     TransferCache cache_;

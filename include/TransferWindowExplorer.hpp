@@ -67,6 +67,12 @@ struct PreparedWindowSamples
     std::size_t count;
 };
 
+struct TransferWindowPair
+{
+    std::uint32_t source, destination;
+    TransferWindowConfig config;
+};
+
 class TransferWindowExplorer
 {
 public:
@@ -80,4 +86,10 @@ public:
     static void appendCoarseMisses(const Problem &problem, std::uint32_t source, std::uint32_t destination,
                                    const TransferWindowConfig &config, const TransferWindowBounds &bounds,
                                    std::vector<TransferBatchQuery> &queries);
+
+    // Distinct, previously untouched directed pairs with disjoint cache keys and independent quotas.
+    // Physically evaluate ready children together and commit complete searches in input order.
+    static std::vector<TransferWindowResult> exploreIndependent(TransferCache &cache,
+        const std::vector<TransferWindowPair> &pairs, const TransferWindowBounds &bounds,
+        const TransferBatchEvaluator &backend, std::size_t capacity);
 };

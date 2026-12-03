@@ -22,6 +22,22 @@ TransferWindowConfig evidenceWindow(std::size_t calls)
     window.maxSamples = calls + std::min<std::size_t>(16, std::numeric_limits<std::size_t>::max() - calls);
     return window;
 }
+
+void recordEvidence(PairEvidence &evidence, const TransferWindowResult &result)
+{
+    evidence.solverFailures += result.stats.solverFailures;
+    evidence.rejected += result.stats.solverCalls + result.stats.cacheHits - result.stats.solverFailures
+                         - result.opportunities.size();
+    for (const auto &opportunity : result.opportunities)
+    {
+        evidence.normal += opportunity.classification == DeltaVClassification::Normal;
+        evidence.exceptions += opportunity.classification == DeltaVClassification::Exception;
+        evidence.earliestArrival = std::min(evidence.earliestArrival.value_or(opportunity.arrivalDays),
+                                            opportunity.arrivalDays);
+        evidence.latestDeparture = std::max(evidence.latestDeparture.value_or(opportunity.query.departureDays),
+                                            opportunity.query.departureDays);
+    }
+}
 }
 
 bool isTomatoPermutation(const std::vector<int> &order, std::size_t tomatoCount)
@@ -124,23 +140,12 @@ TransferWindowStats TransferEvidenceMatrix::samplePair(std::size_t source, std::
     const auto result = TransferWindowExplorer::explore(cache_, source, destination, window, bounds, prepared);
     if (result.stop == TransferWindowStop::InvalidInput) { throw std::invalid_argument("Invalid transfer sampling domain"); }
 
-    evidence.solverFailures += result.stats.solverFailures;
-    evidence.rejected += result.stats.solverCalls + result.stats.cacheHits - result.stats.solverFailures
-                         - result.opportunities.size();
-    for (const auto &opportunity : result.opportunities)
-    {
-        evidence.normal += opportunity.classification == DeltaVClassification::Normal;
-        evidence.exceptions += opportunity.classification == DeltaVClassification::Exception;
-        evidence.earliestArrival = std::min(evidence.earliestArrival.value_or(opportunity.arrivalDays),
-                                            opportunity.arrivalDays);
-        evidence.latestDeparture = std::max(evidence.latestDeparture.value_or(opportunity.query.departureDays),
-                                            opportunity.query.departureDays);
-    }
+    recordEvidence(evidence, result);
     return result.stats;
 }
 
 void TransferEvidenceMatrix::sampleAll(const TransferWindowBounds &bounds, const TransferBatchEvaluator *backend,
-                                       std::size_t batchCapacity)
+                                       std::size_t batchCapacity, MatrixBatching batching)
 {
     const auto remaining = maxOrbitalCalls_ - stats().solverCalls;
     if (pairs_.empty() || remaining == 0) { return; }
@@ -151,6 +156,11 @@ void TransferEvidenceMatrix::sampleAll(const TransferWindowBounds &bounds, const
     // A previously sampled matrix uses the ordinary cache path, where resident results can change the work.
     const bool batch = backend && stats().solverCalls == 0 && count <= std::numeric_limits<std::uint32_t>::max();
     if (batch && batchCapacity == 0) { throw std::invalid_argument("Matrix batch capacity must be positive"); }
+    if (batch && batching == MatrixBatching::Adaptive)
+    {
+        sampleAdaptive(bounds, *backend, batchCapacity, quota, extra);
+        return;
+    }
     struct Pair
     {
         std::size_t source, destination, allowance, first, length;
@@ -196,6 +206,48 @@ void TransferEvidenceMatrix::sampleAll(const TransferWindowBounds &bounds, const
             }
             else { samplePair(source, destination, allowance, bounds); }
             if (extra > 0) { --extra; }
+        }
+    }
+    flush();
+}
+
+void TransferEvidenceMatrix::sampleAdaptive(const TransferWindowBounds &bounds, const TransferBatchEvaluator &backend,
+                                            std::size_t capacity, std::size_t quota, std::size_t extra)
+{
+    // Bound concurrently suspended searches and their ordered transfer tapes.
+    constexpr std::size_t maxPairsInFlight = 4096;
+    constexpr std::size_t maxCallsInFlight = 1250000;
+    std::vector<TransferWindowPair> cohort;
+    std::size_t cohortCalls = 0;
+    const auto flush = [&]()
+    {
+        if (cohort.empty()) { return; }
+        const auto results = TransferWindowExplorer::exploreIndependent(cache_, cohort, bounds, backend, capacity);
+        for (std::size_t i = 0; i < cohort.size(); ++i)
+        {
+            recordEvidence(pairs_[index(cohort[i].source, cohort[i].destination)], results[i]);
+        }
+        cohort.clear();
+        cohortCalls = 0;
+    };
+    const auto count = cache_.problem().tomatoes.size();
+    for (std::size_t offset = 1; offset < count; ++offset)
+    {
+        for (std::size_t source = 0; source < count; ++source)
+        {
+            const auto allowance = quota + (extra > 0);
+            if (allowance == 0) { flush(); return; }
+            if (extra > 0) { --extra; }
+            const auto destination = (source + offset) % count;
+            if (cohort.size() == maxPairsInFlight || allowance > maxCallsInFlight - cohortCalls) { flush(); }
+            if (allowance > maxCallsInFlight)
+            {
+                samplePair(source, destination, allowance, bounds);
+                continue;
+            }
+            cohort.push_back({static_cast<std::uint32_t>(source), static_cast<std::uint32_t>(destination),
+                              evidenceWindow(allowance)});
+            cohortCalls += allowance;
         }
     }
     flush();

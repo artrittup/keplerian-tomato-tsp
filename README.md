@@ -104,6 +104,8 @@ The `cpu_baseline` target links the shared orbital and validation code with the 
 
 Build the MSVC x64 CUDA worker separately and load it from the existing UCRT64/PyKEP optimizer. The default remains CPU. The hybrid mode batches the matrix's fixed coarse probes and the scheduler's independent broad proposals, retries uncertain results with PyKEP, and strictly validates all exported legs on the CPU. [Build, parity checks, and benchmark commands](docs/cuda-optimizer.md)
 
+Pass `--matrix-batching adaptive --matrix-gpu-min-batch 4096` to batch matrix refinements across independent directed pairs. Scheduling keeps its separate dispatch cutoff. [Phase 8H architecture, benchmarks, and limits](docs/cuda-optimizer-performance.md)
+
 ### Orbital batch benchmark
 
 Build `orbital_batch_benchmark` explicitly in the PyKEP-enabled build to replay a `KTTSPQ1` trace using the CPU batch interface. Use `--verify` to compare every result against a direct scalar call, or run paired `--scalar` and default batch measurements at the same size and call limit. [Batch interface, commands, and measurements](docs/orbital-batch.md)
