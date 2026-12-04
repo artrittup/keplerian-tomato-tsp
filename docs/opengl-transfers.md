@@ -85,3 +85,5 @@ The captured views use these commands. PPM is a lossless dump of the real OpenGL
 ```
 
 The reference regression checked all closure gates, branch counts, exact serialization round trips, repeat export hashes, invalid schedules and corrupted classifications. The UCRT64 graphics configuration passed all 20 tests. MSVC passed the three graphics tests. The mission framebuffer checks also passed on both Intel integrated graphics and the RTX 4050, using a temporary NVIDIA-preference build for the latter. The 128 PyKEP-build tests included both long optimizer/CUDA trace replays. All 17 backend-off and six standalone CUDA tests passed.
+
+Phase 9D plays these same V2 scenes on the verified mission timeline. [Playback controls and numerical checks](opengl-playback.md)

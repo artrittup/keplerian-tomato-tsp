@@ -59,5 +59,7 @@ struct Scene
 
 Scene readScene(const std::filesystem::path &file);
 void writeScene(const std::filesystem::path &file, const Scene &scene);
+Sample interpolateState(const Sample &start, const Sample &end, double fraction, double seconds);
+Sample orbitStateAt(const Orbit &orbit, double elapsedDays);
 Vector positionAt(const Orbit &orbit, double elapsedDays);
 }

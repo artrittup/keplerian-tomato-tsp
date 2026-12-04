@@ -7,7 +7,7 @@ namespace orbit_view
 namespace
 {
 // Five columns by seven rows, with one bit per illuminated pixel.
-constexpr std::string_view characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+/:";
+constexpr std::string_view characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+/:%";
 constexpr std::uint8_t glyphs[][7] = {
     {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},
     {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
@@ -22,7 +22,7 @@ constexpr std::uint8_t glyphs[][7] = {
     {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30}, {14,16,16,30,17,17,14},
     {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14},
     {0,0,0,0,0,12,12}, {0,0,0,31,0,0,0}, {0,4,4,31,4,4,0},
-    {1,1,2,4,8,16,16}, {0,12,12,0,12,12,0}
+    {1,1,2,4,8,16,16}, {0,12,12,0,12,12,0}, {25,26,2,4,8,11,19}
 };
 static_assert(characters.size() == sizeof(glyphs) / sizeof(glyphs[0]));
 }

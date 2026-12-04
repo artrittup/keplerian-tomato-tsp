@@ -153,6 +153,7 @@ int main(int argc, char **argv)
                 verifyMission(reference, *scene.mission);
                 verifyScene(problem, scene);
                 verifyMissionMarkers(scene);
+                verifyMissionPlayback(problem, scene);
                 reportMission(*scene.mission, true);
             }
         }

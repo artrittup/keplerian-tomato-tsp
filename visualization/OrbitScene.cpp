@@ -168,7 +168,24 @@ void writeScene(const std::filesystem::path &file, const Scene &scene)
     if (!output) { throw std::runtime_error("Could not write complete orbit scene"); }
 }
 
-Vector positionAt(const Orbit &orbit, double elapsedDays)
+Sample interpolateState(const Sample &a, const Sample &b, double u, double seconds)
+{
+    if (u <= 0) { return a; }
+    if (u >= 1) { return b; }
+    const double v = 1.0 - u;
+    Sample output{};
+    for (std::size_t j = 0; j < output.position.size(); ++j)
+    {
+        output.position[j] = v * v * ((1.0 + 2.0 * u) * a.position[j] + u * seconds * a.velocity[j]) +
+                             u * u * ((3.0 - 2.0 * u) * b.position[j] - v * seconds * b.velocity[j]);
+        // Differentiate the Hermite polynomial. Subtract the positions before scaling.
+        output.velocity[j] = 6 * u * v * (b.position[j] - a.position[j]) / seconds +
+                             v * (1 - 3 * u) * a.velocity[j] + u * (3 * u - 2) * b.velocity[j];
+    }
+    return output;
+}
+
+Sample orbitStateAt(const Orbit &orbit, double elapsedDays)
 {
     const double interval = orbit.periodDays / orbit.samples.size();
     const double phase = std::fmod(elapsedDays, orbit.periodDays);
@@ -176,15 +193,11 @@ Vector positionAt(const Orbit &orbit, double elapsedDays)
     const auto i = std::min(static_cast<std::size_t>(slot), orbit.samples.size() - 1);
     const auto &a = orbit.samples[i];
     const auto &b = orbit.samples[(i + 1) % orbit.samples.size()];
-    const double u = slot - i;
-    const double v = 1.0 - u;
-    const double seconds = interval * ::orbit::secondsPerDay;
-    Vector output{};
-    for (std::size_t j = 0; j < output.size(); ++j)
-    {
-        output[j] = v * v * ((1.0 + 2.0 * u) * a.position[j] + u * seconds * a.velocity[j]) +
-                    u * u * ((3.0 - 2.0 * u) * b.position[j] - v * seconds * b.velocity[j]);
-    }
-    return output;
+    return interpolateState(a, b, slot - i, interval * ::orbit::secondsPerDay);
+}
+
+Vector positionAt(const Orbit &orbit, double elapsedDays)
+{
+    return orbitStateAt(orbit, elapsedDays).position;
 }
 }

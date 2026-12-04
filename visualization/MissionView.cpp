@@ -1,4 +1,5 @@
 #include "Hud.hpp"
+#include "MissionTimeline.hpp"
 #include "OrbitScene.hpp"
 
 #include <glad/gl.h>
@@ -26,6 +27,9 @@ constexpr double pi = 3.14159265358979323846;
 constexpr Color coral{0.99f, 0.45f, 0.32f, 1};
 constexpr Color normalArc{0.23f, 0.90f, 0.54f, 0.88f};
 constexpr Color exceptionArc{1.0f, 0.54f, 0.22f, 1.0f};
+constexpr Color visitedMarker{0.38f, 0.81f, 0.94f, 0.95f};
+constexpr Color currentMarker{0.83f, 0.96f, 1.0f, 1.0f};
+constexpr Color unvisitedMarker{0.55f, 0.63f, 0.74f, 0.62f};
 
 void require(bool ok, const char *message)
 {
@@ -51,13 +55,14 @@ void main() {
         const float n = 0.04, focal = 2.74747742;
         gl_Position = vec4(focal * p.x / aspect, focal * p.y,
             (farPlane + n) / (n - farPlane) * p.z + 2.0 * farPlane * n / (n - farPlane), -p.z);
-        gl_PointSize = 10.0;
+        gl_PointSize = (mode == 4) ? 20.0 : 10.0;
     }
 }
 )glsl";
 
 constexpr char fragmentShader[] = R"glsl(#version 330 core
 uniform int mode;
+uniform int activeArc;
 in vec4 tint;
 in vec3 surface;
 out vec4 pixel;
@@ -69,11 +74,18 @@ void main() {
         // Procedural shading on a sphere, without a texture or a topographic model.
         float mottling = sin(13.0*n.x + 5.0*n.z) * sin(18.0*n.y + 3.0*n.x) * 0.04;
         pixel.rgb *= 0.20 + 0.80 * light + mottling;
+    } else if (mode == 1 && activeArc != 0) {
+        pixel = vec4(mix(tint.rgb, vec3(1.0), 0.24), 1.0);
     } else if (mode == 2) {
         float r = length(gl_PointCoord - 0.5) * 2.0;
         if (r >= 1.0) discard;
         pixel.rgb = mix(tint.rgb, vec3(1.0, 0.85, 0.63), 0.60 * (1.0-r));
         pixel.a *= 1.0 - smoothstep(0.66, 1.0, r);
+    } else if (mode == 4) {
+        vec2 d = abs(gl_PointCoord - 0.5);
+        float diamond = d.x + d.y;
+        if (diamond > 0.5) discard;
+        pixel = diamond < 0.31 ? vec4(0.95, 0.99, 1.0, 1.0) : vec4(0.10, 0.60, 0.83, 1.0);
     }
 }
 )glsl";
@@ -172,27 +184,6 @@ struct Camera
     void scroll(double steps) { zoom = std::clamp(zoom * std::exp(-steps * 0.14), 0.15, 12.0); }
 };
 
-struct Playback
-{
-    double start, end, day;
-    double speed = 0.025; // Simulated days per real second.
-    bool playing = true;
-
-    void reset() { day = start; }
-    void toggle() { playing = !playing; }
-    void changeSpeed(double factor) { speed = std::clamp(speed * factor, 0.001, 8.0); }
-    void advance(double seconds)
-    {
-        if (!playing) { return; }
-        day += seconds * speed;
-        if (day >= end)
-        {
-            day = end;
-            playing = false;
-        }
-    }
-};
-
 enum class Visibility { All, Exceptions, Selected };
 
 struct TransferView
@@ -231,8 +222,26 @@ struct Input
     Playback time;
     double radius;
     TransferView transfers;
+    const MissionTimeline *timeline = nullptr;
+    bool follow = false, scrubbing = false, editingDay = false, seekError = false;
+    std::string dayText;
     double mouseX = 0, mouseY = 0;
 };
+
+bool scrubAt(GLFWwindow *window, Input &input, double x, double y, bool starting)
+{
+    if (!input.timeline) { return false; }
+    int width, height, framebufferWidth, framebufferHeight;
+    glfwGetWindowSize(window, &width, &height);
+    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+    if (width <= 0 || height <= 0 || framebufferWidth < 460 || framebufferHeight < 320) { return false; }
+    x *= static_cast<double>(framebufferWidth) / width;
+    y *= static_cast<double>(framebufferHeight) / height;
+    if (starting && (x < 22 || x > framebufferWidth - 22 || y < framebufferHeight - 34)) { return false; }
+    const double fraction = std::clamp((x - 22) / (framebufferWidth - 44), 0.0, 1.0);
+    input.time.seek(fraction == 1 ? input.time.end : input.time.start + fraction * (input.time.end - input.time.start));
+    return true;
+}
 
 void bindControls(GLFWwindow *window, Input &input)
 {
@@ -244,6 +253,7 @@ void bindControls(GLFWwindow *window, Input &input)
         const double dx = x - i.mouseX, dy = y - i.mouseY;
         i.mouseX = x;
         i.mouseY = y;
+        if (i.scrubbing) { scrubAt(w, i, x, y, false); return; }
         if (glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) { i.camera.rotate(dx, dy); }
         if (glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
         {
@@ -256,14 +266,41 @@ void bindControls(GLFWwindow *window, Input &input)
             }
         }
     });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow *w, int button, int action, int)
+    {
+        if (button != GLFW_MOUSE_BUTTON_LEFT) { return; }
+        auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
+        if (action == GLFW_PRESS)
+        {
+            double x, y;
+            glfwGetCursorPos(w, &x, &y);
+            i.scrubbing = scrubAt(w, i, x, y, true);
+        }
+        else { i.scrubbing = false; }
+    });
     glfwSetScrollCallback(window, [](GLFWwindow *w, double, double y)
     {
         static_cast<Input *>(glfwGetWindowUserPointer(w))->camera.scroll(y);
     });
     glfwSetKeyCallback(window, [](GLFWwindow *w, int key, int, int action, int)
     {
-        if (action != GLFW_PRESS) { return; }
         auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
+        if (i.editingDay)
+        {
+            if (action != GLFW_PRESS && action != GLFW_REPEAT) { return; }
+            if (key == GLFW_KEY_ESCAPE) { i.editingDay = false; }
+            if (key == GLFW_KEY_BACKSPACE && !i.dayText.empty()) { i.dayText.pop_back(); i.seekError = false; }
+            if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER)
+            {
+                double day = 0;
+                const auto *end = i.dayText.data() + i.dayText.size();
+                const auto result = std::from_chars(i.dayText.data(), end, day);
+                i.seekError = result.ec != std::errc{} || result.ptr != end || !std::isfinite(day);
+                if (!i.seekError) { i.time.seek(day); i.editingDay = false; }
+            }
+            return;
+        }
+        if (action != GLFW_PRESS) { return; }
         switch (key)
         {
         case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(w, GLFW_TRUE); break;
@@ -275,16 +312,38 @@ void bindControls(GLFWwindow *window, Input &input)
         case GLFW_KEY_1: i.transfers.show(Visibility::All); break;
         case GLFW_KEY_2: i.transfers.show(Visibility::Exceptions); break;
         case GLFW_KEY_3: i.transfers.show(Visibility::Selected); break;
-        case GLFW_KEY_LEFT: i.transfers.step(-1); break;
-        case GLFW_KEY_RIGHT: i.transfers.step(1); break;
+        case GLFW_KEY_F: if (i.timeline) { i.follow = !i.follow; } break;
+        case GLFW_KEY_G:
+            if (i.timeline)
+            {
+                i.editingDay = true;
+                i.seekError = false;
+                i.dayText.clear();
+                i.time.playing = false;
+            }
+            break;
+        case GLFW_KEY_LEFT:
+        case GLFW_KEY_RIGHT:
+            i.transfers.step(key == GLFW_KEY_RIGHT ? 1 : -1);
+            if (const auto *leg = i.transfers.selected()) { i.time.seek(leg->departureDay); }
+            break;
         case GLFW_KEY_D:
         case GLFW_KEY_A:
             if (const auto *leg = i.transfers.selected())
             {
-                i.time.day = key == GLFW_KEY_D ? leg->departureDay : leg->arrivalDay;
-                i.time.playing = false;
+                i.time.seek(key == GLFW_KEY_D ? leg->departureDay : leg->arrivalDay);
             }
             break;
+        }
+    });
+    glfwSetCharCallback(window, [](GLFWwindow *w, unsigned int code)
+    {
+        auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
+        if (i.editingDay && i.dayText.size() < 24 && code < 128 &&
+            std::string_view("0123456789.-+eE").find(static_cast<char>(code)) != std::string_view::npos)
+        {
+            i.dayText.push_back(static_cast<char>(code == 'e' ? 'E' : code));
+            i.seekError = false;
         }
     });
 }
@@ -370,6 +429,7 @@ public:
         markers_.reserve(scene.orbits.size());
         glUseProgram(program_);
         mode_ = glGetUniformLocation(program_, "mode");
+        activeArc_ = glGetUniformLocation(program_, "activeArc");
         glEnable(GL_PROGRAM_POINT_SIZE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -379,8 +439,16 @@ public:
 
     void frame(int width, int height, const Input &input)
     {
-        const auto &camera = input.camera;
+        auto camera = input.camera;
         const auto &time = input.time;
+        const auto state = input.timeline ? std::optional<MissionState>(input.timeline->stateAt(time.day)) : std::nullopt;
+        if (input.follow && state)
+        {
+            for (std::size_t i = 0; i < camera.target.size(); ++i)
+            {
+                camera.target[i] += state->spacecraft.position[i] / metersPerUnit;
+            }
+        }
         glViewport(0, 0, width, height);
         glEnable(GL_DEPTH_TEST);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -403,14 +471,15 @@ public:
         glUniform1i(mode_, 1);
         glBindVertexArray(orbits_.vao);
         glMultiDrawArrays(GL_LINE_LOOP, first_.data(), count_.data(), static_cast<GLsizei>(count_.size()));
-        drawArcs(input.transfers);
+        drawArcs(input.transfers, state ? state->activeLeg : std::nullopt);
         glDepthMask(GL_TRUE);
 
         markers_.clear();
-        for (const auto &orbit : scene_.orbits)
+        for (std::size_t id = 0; id < scene_.orbits.size(); ++id)
         {
-            markers_.push_back(vertexAt(positionAt(orbit, time.day - time.start),
-                                        scene_.mission ? Color{0.55f,0.69f,0.83f,0.60f} : coral));
+            const Color color = !state ? coral : state->tomato == id ? currentMarker :
+                                input.timeline->visited(id, *state) ? visitedMarker : unvisitedMarker;
+            markers_.push_back(vertexAt(positionAt(scene_.orbits[id], time.day - time.start), color));
         }
         if (input.transfers.visibility == Visibility::Selected)
         {
@@ -423,8 +492,17 @@ public:
         glUniform1i(mode_, 2);
         tomatoes_.upload(markers_, GL_STREAM_DRAW);
         tomatoes_.draw(GL_POINTS, markers_.size());
+        if (state)
+        {
+            marker_.front() = vertexAt(state->spacecraft.position, currentMarker);
+            glUniform1i(mode_, 4);
+            glDepthFunc(GL_LEQUAL);
+            spacecraft_.upload(marker_, GL_STREAM_DRAW);
+            spacecraft_.draw(GL_POINTS, 1);
+            glDepthFunc(GL_LESS);
+        }
 
-        if (width >= 460 && height >= 320) { drawHud(width, height, input); }
+        if (width >= 460 && height >= 320) { drawHud(width, height, input, state); }
     }
 
     double radius = moonRadiusMeters / metersPerUnit;
@@ -436,7 +514,7 @@ public:
     }
 
 private:
-    void drawArcs(const TransferView &view) const
+    void drawArcs(const TransferView &view, std::optional<std::size_t> active) const
     {
         if (arcCount_.empty()) { return; }
         glBindVertexArray(arcs_.vao);
@@ -453,9 +531,17 @@ private:
                 glMultiDrawArrays(GL_LINE_STRIP, first.data(), count.data(), static_cast<GLsizei>(count.size()));
             }
         }
+        if (active && (view.visibility == Visibility::All ||
+                       (view.visibility == Visibility::Selected && view.index == *active) ||
+                       (view.visibility == Visibility::Exceptions && view.mission->transfers[*active].exceptional)))
+        {
+            glUniform1i(activeArc_, 1);
+            glDrawArrays(GL_LINE_STRIP, arcFirst_[*active], arcCount_[*active]);
+            glUniform1i(activeArc_, 0);
+        }
     }
 
-    void drawHud(int width, int height, const Input &input)
+    void drawHud(int width, int height, const Input &input, const std::optional<MissionState> &state)
     {
         const auto &time = input.time;
         const auto &view = input.transfers;
@@ -467,14 +553,16 @@ private:
         hud.text(37, 63, 2, "DAY " + decimal(time.day), pale);
         hud.text(37, 86, 1.5f, std::to_string(scene_.orbits.size()) + " TOMATOES / MJD2000", muted);
         hud.text(37, 110, 1.4f, std::string(time.playing ? "PLAYING" : "PAUSED") + " / " + decimal(time.speed) + " DAYS/S", coral);
-        const float bottom = scene_.mission ? height - 102.0f : height - 68.0f;
-        hud.box(22, bottom, 403, scene_.mission ? 80.0f : 46.0f, panel);
+        const float bottom = state ? height - 135.0f : height - 68.0f;
+        hud.box(22, bottom, 403, state ? 100.0f : 46.0f, panel);
         hud.text(35, bottom + 9, 1.2f, "LEFT DRAG ORBIT   RIGHT DRAG PAN   SCROLL ZOOM", pale);
         hud.text(35, bottom + 27, 1.2f, "R CAMERA   SPACE PLAY/PAUSE   HOME TIME   +/- SPEED", muted);
-        if (scene_.mission)
+        if (state)
         {
             hud.text(35, bottom + 45, 1.2f, "1 ALL   2 EXCEPTIONS   3 SELECTED", pale);
             hud.text(35, bottom + 63, 1.2f, "ARROWS SELECT   D DEPARTURE   A ARRIVAL", muted);
+            hud.text(35, bottom + 81, 1.2f, "F FOLLOW   G ENTER DAY   DRAG TIMELINE", muted);
+            drawStatus(hud, width, height, input, *state, pale, muted, panel);
             const float x = width - 318.0f;
             hud.box(x, 22, 296, 172, panel);
             const char *filter = view.visibility == Visibility::All ? "ALL" :
@@ -499,16 +587,63 @@ private:
         overlay_.draw(GL_TRIANGLES, hud.vertices().size());
     }
 
+    void drawStatus(Hud &hud, int width, int height, const Input &input, const MissionState &state,
+                    Color pale, Color muted, Color panel) const
+    {
+        const auto &mission = *scene_.mission;
+        const auto name = state.phase == MissionPhase::InFlight ? "IN FLIGHT" :
+                          state.phase == MissionPhase::Arrived ? "ARRIVED" :
+                          state.phase == MissionPhase::Complete ? "MISSION COMPLETE" : "WAITING";
+        hud.box(22, 147, 298, 136, panel);
+        hud.text(37, 158, 1.5f, name, pale);
+        if (state.activeLeg)
+        {
+            const auto &leg = mission.transfers[*state.activeLeg];
+            hud.text(37, 178, 1.25f, "ACTIVE " + std::to_string(*state.activeLeg + 1) + " / " +
+                     std::to_string(leg.source) + " TO " + std::to_string(leg.destination), muted);
+        }
+        else
+        {
+            std::string location = "AT TOMATO " + std::to_string(*state.tomato);
+            if (state.visited <= mission.transfers.size())
+            {
+                location += " / NEXT " + std::to_string(mission.transfers[state.visited - 1].destination);
+            }
+            hud.text(37, 178, 1.25f, location, muted);
+        }
+        hud.text(37, 199, 1.25f, "VISITED " + std::to_string(state.visited) + " / REMAIN " +
+                 std::to_string(scene_.orbits.size() - state.visited), pale);
+        hud.text(37, 219, 1.25f, "EXCEPTIONS " + std::to_string(state.exceptionsUsed) + " / " +
+                 std::to_string(mission.exceptionBudget) + "   TIME " + decimal(100 * state.fractionComplete) + "%", pale);
+        hud.text(37, 239, 1.25f, input.follow ? "CAMERA FOLLOW" : "CAMERA FREE", muted);
+        hud.text(37, 260, 1.1f, "VISITED", visitedMarker);
+        hud.text(104, 260, 1.1f, "CURRENT", currentMarker);
+        hud.text(175, 260, 1.1f, "UNVISITED", unvisitedMarker);
+
+        const float track = static_cast<float>(width - 44);
+        const float progress = track * static_cast<float>(state.fractionComplete);
+        hud.box(22, height - 21.0f, track, 5, {0.16f,0.26f,0.37f,1});
+        if (progress > 0) { hud.box(22, height - 21.0f, progress, 5, visitedMarker); }
+        hud.box(20 + progress, height - 25.0f, 4, 13, currentMarker);
+        if (input.editingDay)
+        {
+            hud.box(22, height - 186.0f, 403, 41, panel);
+            hud.text(35, height - 178.0f, 1.3f, "DAY: " + input.dayText, pale);
+            hud.text(35, height - 158.0f, 1.1f, input.seekError ? "ENTER A VALID DAY" : "ENTER SEEK   ESC CANCEL", muted);
+        }
+    }
+
     const Scene &scene_;
     const GLuint program_;
-    Mesh moon_, orbits_, arcs_, tomatoes_, overlay_;
-    GLint mode_ = -1;
+    Mesh moon_, orbits_, arcs_, tomatoes_, spacecraft_, overlay_;
+    GLint mode_ = -1, activeArc_ = -1;
     std::size_t moonVertices_ = 0;
     std::vector<GLint> first_;
     std::vector<GLsizei> count_;
     std::vector<GLint> arcFirst_, exceptionFirst_;
     std::vector<GLsizei> arcCount_, exceptionCount_;
     std::vector<Vertex> markers_;
+    std::vector<Vertex> marker_{1};
 };
 
 std::vector<unsigned char> readPixels(int width, int height, int y = 0)
@@ -618,6 +753,32 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
         view = {view.mission};
         std::cout << "PASS " << total << " arcs, " << exceptions << " orange exceptions, and individual selection\n";
     }
+    if (input.timeline && view.selected())
+    {
+        const auto &leg = view.mission->transfers.front();
+        time.seek(leg.departureDay + leg.flightDays / 2);
+        const auto state = input.timeline->stateAt(time.day);
+        require(state.activeLeg == 0, "Expected an active first transfer");
+        const auto &p = state.spacecraft.position;
+        input.follow = true;
+        // Approach the marker from outside its lunar radius so the Moon cannot occlude it.
+        input.camera.yaw = std::atan2(p[1], p[0]);
+        input.camera.pitch = std::atan2(p[2], std::hypot(p[0], p[1]));
+        renderer.frame(width, height, input);
+        std::array<unsigned char, 4> center{};
+        glReadPixels(width / 2, height / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, center.data());
+        require(center[0] > 220 && center[1] > 235 && center[2] > 240, "Follow camera did not center the spacecraft marker");
+        time.seek(time.end);
+        const auto complete = input.timeline->stateAt(time.day);
+        require(complete.phase == MissionPhase::Complete && complete.visited == view.mission->order.size(),
+                "Mission did not complete at final arrival");
+        renderer.frame(width, height, input);
+        time.seek(time.start);
+        require(input.timeline->stateAt(time.day).visited == 1, "Reverse seek retained later mission visits");
+        input.follow = false;
+        input.camera = {};
+        std::cout << "PASS spacecraft marker, follow camera, reverse seek and exact mission completion\n";
+    }
     glfwSwapBuffers(window);
 
     const int oldWidth = width, oldHeight = height;
@@ -646,6 +807,7 @@ struct Options
     double day, zoom = 1.0;
     Visibility visibility = Visibility::All;
     std::size_t leg = 1;
+    bool follow = false;
     std::filesystem::path screenshot;
 };
 
@@ -673,6 +835,7 @@ Options options(int argc, char **argv, const Scene &scene)
         else if (flag == "--capture") { o.screenshot = argv[i+1]; }
         else if (flag == "--benchmark") { o.frames = number<int>(argv[i+1]); }
         else if (flag == "--leg") { o.leg = number<std::size_t>(argv[i+1]); }
+        else if (flag == "--follow" && std::string_view(argv[i+1]) == "on") { o.follow = true; }
         else if (flag == "--transfers")
         {
             const std::string_view filter = argv[i+1];
@@ -683,10 +846,11 @@ Options options(int argc, char **argv, const Scene &scene)
         }
         else { throw std::runtime_error("Unknown viewer option"); }
     }
-    require(o.day >= scene.startDay && o.day <= scene.endDay && o.zoom >= 0.15 && o.zoom <= 12 &&
-            o.frames >= 0 && o.frames <= 10000 && (o.frames == 0 || o.screenshot.empty()),
-            "Invalid day, zoom, or benchmark/capture combination");
     const auto count = scene.mission ? scene.mission->transfers.size() : 0;
+    const double end = !scene.mission ? scene.endDay : count ? scene.mission->transfers.back().arrivalDay : scene.startDay;
+    require(o.day >= scene.startDay && o.day <= end && o.zoom >= 0.15 && o.zoom <= 12 &&
+            o.frames >= 0 && o.frames <= 10000 && (o.frames == 0 || o.screenshot.empty()) &&
+            (!o.follow || scene.mission.has_value()), "Invalid day, zoom, follow mode, or benchmark/capture combination");
     require(o.leg > 0 && o.leg <= std::max<std::size_t>(1, count) &&
             (count != 0 || o.visibility == Visibility::All), "Invalid leg or transfer filter for this scene");
     return o;
@@ -694,6 +858,8 @@ Options options(int argc, char **argv, const Scene &scene)
 
 int run(const Scene &scene, const Options &options)
 {
+    std::optional<MissionTimeline> timeline;
+    if (scene.mission) { timeline.emplace(scene); }
     glfwSetErrorCallback([](int, const char *message) { std::cerr << "GLFW - " << message << '\n'; });
     require(glfwInit() != 0, "GLFW initialization failed");
     struct Runtime { ~Runtime() { glfwTerminate(); } } runtime;
@@ -716,13 +882,15 @@ int run(const Scene &scene, const Options &options)
               << " | " << glGetString(GL_RENDERER) << "\nLoaded " << scene.orbits.size() << " tomato orbits\n";
 
     Renderer renderer(scene);
-    Input input{{}, {scene.startDay, scene.endDay, options.day}, renderer.radius,
-                {scene.mission ? &*scene.mission : nullptr, Visibility::All, options.leg - 1}};
+    const double end = timeline ? timeline->endDay() : scene.endDay;
+    Input input{{}, {scene.startDay, end, options.day, 0.025, options.day < end}, renderer.radius,
+                {scene.mission ? &*scene.mission : nullptr, Visibility::All, options.leg - 1},
+                timeline ? &*timeline : nullptr, options.follow};
     input.camera.zoom = options.zoom;
     if (options.verify) { verify(window.get(), renderer, input); return 0; }
     input.transfers.show(options.visibility);
     bindControls(window.get(), input);
-    glfwSetWindowSizeLimits(window.get(), scene.mission ? 660 : 460, scene.mission ? 420 : 320,
+    glfwSetWindowSizeLimits(window.get(), scene.mission ? 660 : 460, scene.mission ? 480 : 320,
                             GLFW_DONT_CARE, GLFW_DONT_CARE);
     if (!options.screenshot.empty())
     {
@@ -776,7 +944,7 @@ int main(int argc, char **argv)
     try
     {
         require(argc >= 2, "Usage: kttsp_orbit_viewer SCENE [--verify | --benchmark FRAMES | --capture FILE.ppm]\n"
-                           "       [--day DAY] [--zoom FACTOR] [--transfers all|exceptions|selected] [--leg ONE_BASED]");
+                           "       [--day DAY] [--zoom FACTOR] [--transfers all|exceptions|selected] [--leg ONE_BASED] [--follow on]");
         const auto scene = readScene(argv[1]);
         return run(scene, options(argc, argv, scene));
     }

@@ -1,5 +1,11 @@
-add_library(kttsp_orbit_scene STATIC OrbitScene.cpp)
+add_library(kttsp_orbit_scene STATIC OrbitScene.cpp MissionTimeline.cpp)
 target_include_directories(kttsp_orbit_scene PRIVATE ../include)
+
+if(BUILD_TESTING)
+    add_executable(mission_timeline_tests MissionTimelineTests.cpp)
+    target_link_libraries(mission_timeline_tests PRIVATE kttsp_orbit_scene)
+    add_test(NAME mission_timeline COMMAND mission_timeline_tests)
+endif()
 
 if(KTTSP_ENABLE_ORBIT_EXPORTER)
     add_executable(kttsp_export_orbits ExportOrbits.cpp MissionExport.cpp ../src/Problem.cpp)

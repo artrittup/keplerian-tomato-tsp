@@ -1,10 +1,12 @@
 #include "MissionExport.hpp"
+#include "MissionTimeline.hpp"
 #include "OrbitalPropagation.hpp"
 #include "Problem.hpp"
 #include "Solution.hpp"
 #include "SolutionEvaluator.hpp"
 
 #include <keplerian_toolbox/core_functions/propagate_lagrangian.hpp>
+#include <keplerian_toolbox/planet/keplerian.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -207,6 +209,95 @@ void verifyMissionMarkers(const Scene &scene)
     }
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
               << "max_display_endpoint_error_m=" << maximum << '\n';
+}
+
+void verifyMissionPlayback(const Problem &problem, const Scene &scene)
+{
+    const MissionTimeline timeline(scene);
+    const auto &mission = *scene.mission;
+    double flightPosition = 0, flightVelocity = 0, dockedPosition = 0, dockedVelocity = 0;
+    double boundaryPosition = 0;
+    std::size_t flightChecks = 0, dockedChecks = 0;
+    const auto docked = [&](double epoch, std::size_t id)
+    {
+        const auto &o = problem.tomatoes.at(id);
+        const kep_toolbox::planet::keplerian planet(kep_toolbox::epoch(problem.startTime),
+            {o.a, o.e, o.i, o.Omega, o.omega, o.nu}, ::orbit::lunarMu, 0, 0, 0);
+        kep_toolbox::array3D r{}, v{};
+        planet.eph(epoch, r, v);
+        const auto state = timeline.stateAt(epoch);
+        const double position = norm(minus(state.spacecraft.position, {r[0], r[1], r[2]}));
+        const double velocity = norm(minus(state.spacecraft.velocity, {v[0], v[1], v[2]}));
+        if (!(state.tomato == id && position <= 1e-3 && velocity <= 1e-4))
+        {
+            throw std::runtime_error("Docked playback differs from independent tomato ephemerides");
+        }
+        dockedPosition = std::max(dockedPosition, position);
+        dockedVelocity = std::max(dockedVelocity, velocity);
+        ++dockedChecks;
+    };
+    double previous = scene.startDay;
+    for (std::size_t index = 0; index < mission.transfers.size(); ++index)
+    {
+        const auto &leg = mission.transfers[index];
+        if (previous < leg.departureDay)
+        {
+            docked(previous + (leg.departureDay - previous) / 2, leg.source);
+            const auto beforeDeparture = timeline.stateAt(std::nextafter(leg.departureDay, previous));
+            boundaryPosition = std::max(boundaryPosition,
+                norm(minus(beforeDeparture.spacecraft.position, leg.samples.front().position)));
+        }
+        const auto departure = timeline.stateAt(leg.departureDay);
+        if (departure.activeLeg != index || departure.visited != index + 1 ||
+            departure.spacecraft.position != leg.samples.front().position ||
+            departure.spacecraft.velocity != leg.samples.front().velocity)
+        {
+            throw std::runtime_error("Playback did not start at the exact departure state");
+        }
+        const auto arrived = timeline.stateAt(leg.arrivalDay);
+        if (arrived.visited != index + 2)
+        {
+            throw std::runtime_error("Playback did not record the exact arrival");
+        }
+        boundaryPosition = std::max(boundaryPosition,
+            norm(minus(leg.samples.back().position, arrived.spacecraft.position)));
+        if (!(boundaryPosition <= 1e-3 + closurePositionLimit))
+        {
+            throw std::runtime_error("Playback position discontinuity exceeds the endpoint gates");
+        }
+        if (arrived.tomato) { docked(leg.arrivalDay, leg.destination); }
+        const auto segments = leg.samples.size() - 1;
+        for (std::size_t i = 0; i < segments; ++i)
+        {
+            for (double fraction : {0.2113, 0.5, 0.7887})
+            {
+                const double day = leg.departureDay + leg.flightDays * ((i + fraction) / segments);
+                const auto expected = propagate(leg.samples.front(), (day - leg.departureDay) * ::orbit::secondsPerDay);
+                const auto state = timeline.stateAt(day);
+                const double position = norm(minus(state.spacecraft.position, expected.position));
+                const double velocity = norm(minus(state.spacecraft.velocity, expected.velocity));
+                if (!(state.activeLeg == index && position <= 0.05 && velocity <= 1e-4))
+                {
+                    throw std::runtime_error("Interpolated playback exceeds the CPU propagation gates at leg " +
+                                             std::to_string(index + 1));
+                }
+                flightPosition = std::max(flightPosition, position);
+                flightVelocity = std::max(flightVelocity, velocity);
+                ++flightChecks;
+            }
+        }
+        previous = leg.arrivalDay;
+    }
+    if (timeline.stateAt(timeline.endDay()).phase != MissionPhase::Complete)
+    {
+        throw std::runtime_error("Playback did not complete at final arrival");
+    }
+    std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
+              << "playback_flight_checks=" << flightChecks << " max_position_m=" << flightPosition
+              << " max_velocity_mps=" << flightVelocity << '\n'
+              << "playback_docked_checks=" << dockedChecks << " max_position_m=" << dockedPosition
+              << " max_velocity_mps=" << dockedVelocity << '\n'
+              << "playback_max_position_join_m=" << boundaryPosition << '\n';
 }
 
 void reportMission(const Mission &mission, bool perLeg)
