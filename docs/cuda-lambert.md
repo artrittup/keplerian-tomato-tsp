@@ -46,7 +46,7 @@ Use the existing UCRT64 x64 Release build and its PyKEP runtime PATH. From the r
 
 ```powershell
 $cpuBuild = 'build/transfer-x64'
-$trace = 'build/phase7c/profile-tree.kttspq'
+$trace = 'build/phase7c/easy.kttspq'
 New-Item -ItemType Directory -Force build/phase8e | Out-Null
 cmake --build $cpuBuild --target lambert_reference
 $reference = "./$cpuBuild/lambert/lambert_reference.exe"

@@ -16,11 +16,11 @@ For a matrix group of `B` coarse requests, staging uses O(B) host space and does
 
 ## Build and reproduce
 
-Build the host using the same Windows x64 UCRT64 compiler, Boost and PyKEP v2.6 configuration as the CPU baseline. Build the worker in an x64 Visual Studio Build Tools environment with the supported Windows SDK and CUDA Toolkit. The verified combination is MSVC 14.50, SDK 10.0.26100.0 and CUDA 13.3 Update 1 on an RTX 4050 Laptop GPU, driver 610.60. Use the CUDA 13.3 Windows runtime directory containing `cudart64_13.dll` on PATH when starting the optimizer. Keep the UCRT64 runtime directory on PATH for PyKEP. [Fresh checkout CPU setup](../README.md#windows-x64-build-with-transfersolver) · [CUDA and host compiler setup](cuda-smoke-test.md)
+Build the host using the same Windows x64 UCRT64 compiler, Boost and PyKEP v2.6 configuration as the CPU baseline. Build the worker in an x64 Visual Studio Build Tools environment with the supported Windows SDK and CUDA Toolkit. The verified combination is MSVC 14.50, SDK 10.0.26100.0 and CUDA 13.3 Update 1 on an RTX 4050 Laptop GPU, driver 610.60. Use the CUDA 13.3 Windows runtime directory containing `cudart64_13.dll` on PATH when starting the optimizer. Keep the UCRT64 runtime directory on PATH for PyKEP. If NVCC needs the build-local host layout, pass the documented `CMAKE_CUDA_HOST_COMPILER` path on the first configure. [Fresh checkout CPU setup](build-windows.md#optimizer-and-scene-exporter) · [CUDA host compiler setup](cuda-smoke-test.md#configure-and-test-in-a-separate-shell)
 
 ```powershell
 # In the MSVC x64 developer environment, with Ninja and the CUDA toolkit on PATH.
-cmake -S cuda/transfer -B build/cuda-transfer -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S cuda/transfer -B build/cuda-transfer -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_FLAGS=--use-local-env
 cmake --build build/cuda-transfer --target kttsp_cuda_optimizer
 
 # In the optimizer shell with the UCRT64 and CUDA runtime directories on PATH.

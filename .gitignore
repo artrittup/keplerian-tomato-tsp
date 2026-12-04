@@ -6,6 +6,7 @@ cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
 CMakeUserPresets.json
+install_manifest.txt
 CTestTestfile.cmake
 DartConfiguration.tcl
 cmake_install.cmake
@@ -27,12 +28,27 @@ compile_commands.json
 *.so.*
 *.dylib
 *.pdb
+*.ilk
+*.exp
 
-# Generated schedules, benchmark output, and temporary logs
+# Local dependency downloads and installs
+/deps/
+/local-deps/
+/downloads/
+/vcpkg_installed/
+
+# Generated schedules, transfer traces, scenes, captures, and logs
 /results/
+/captures/
+/recordings/
 *.sol
 !/tests/fixtures/*.sol
 *.kttspq
+*.orbits
+*.ppm
+*.mp4
+*.avi
+*.webm
 *.pending/
 *.log
 *.tmp

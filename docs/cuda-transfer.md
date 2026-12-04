@@ -65,7 +65,7 @@ cmake --build build/phase8f/cuda
 ctest --test-dir build/phase8f/cuda --output-on-failure
 
 $replay = './build/phase8f/cuda/cuda_transfer_replay.exe'
-$trace = 'build/phase7c/profile-tree.kttspq'
+$trace = 'build/phase7c/easy.kttspq'
 Get-FileHash $trace
 & $replay fixtures data/easy.kttsp tests/fixtures/transfer-reference.txt $oracle
 & $replay validate data/easy.kttsp $trace 65536 $oracle
@@ -79,7 +79,7 @@ The validated Phase 7C trace SHA-256 is `11a9acc916fbd29f51dbdec6fd68f6e9cc99b84
 ```powershell
 @'
 from pathlib import Path
-data = Path("build/phase7c/profile-tree.kttspq").read_bytes()
+data = Path("build/phase7c/easy.kttspq").read_bytes()
 assert data[:8] == b"KTTSPQ1\n" and (len(data) - 8) % 24 == 0
 n = (len(data) - 8) // 24
 with Path("build/phase8f/trace-stride16.kttspq").open("wb") as f:

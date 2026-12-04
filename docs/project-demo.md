@@ -15,7 +15,7 @@ If Ninja is outside PATH, add `"-DCMAKE_MAKE_PROGRAM:FILEPATH=<path-to-ninja.exe
 | Optional CUDA worker | MSVC x64 19.50.35740, Windows SDK 10.0.26100.0, CUDA Toolkit 13.3 Update 1 with NVCC 13.3.73, RTX 4050 Laptop GPU with driver 610.60 and compute capability 8.9 |
 | Standalone viewer | MSVC x64 or UCRT64, OpenGL 3.3 core, GLFW 3.5.1, GLAD 2.0.8, and Dear ImGui 1.92.9b |
 
-**Optimizer and exporter.** Set the dependency locations and define `$ucrtToolchain`, `$boostOptions`, and `$pykepPrefix` using the Windows dependency instructions. Keep UCRT64 `bin` on PATH to run this build. The combination below builds both required executables. [Windows x64 PyKEP and Boost setup](../README.md#windows-x64-build-with-transfersolver)
+**Optimizer and exporter.** Set the dependency locations and define `$ucrtToolchain`, `$boostOptions`, and `$pykepPrefix` using the Windows dependency instructions. Keep UCRT64 `bin` on PATH to run this build. The combination below builds both required executables. [Windows x64 PyKEP and Boost setup](build-windows.md#optimizer-and-scene-exporter)
 
 ```powershell
 $cpuBuild = 'build/transfer-x64'
@@ -153,6 +153,4 @@ The local verification saved 1440 × 900 PNG captures for waiting, normal flight
 
 ## Licenses and packaging
 
-Keep generated builds, schedules, scenes, images, and recordings under ignored `build/` or `results/`. Preserve the tracked schedule fixtures and upstream attribution. Before distributing a binary bundle, include the relevant notices and review the PyKEP GPLv3 distribution obligations and NVIDIA runtime redistribution terms. The standalone viewer uses GLFW (zlib/libpng) and Dear ImGui with its embedded ProggyForever font (MIT). The generated GLAD loader identifies its license as `(WTFPL OR CC0-1.0) AND Apache-2.0`. Boost uses the Boost Software License 1.0. [PyKEP and its license](orbital-transfer-design.md#c-backend-options) · [Boost license](https://www.boost.org/LICENSE_1_0.txt) · [Graphics notices](opengl-interface.md#dependencies) · [NVIDIA CUDA EULA](https://docs.nvidia.com/cuda/archive/13.3.1/eula/index.html)
-
-The repository currently has no top-level project license or consolidated third-party notices file. Settle those when preparing a distributable project archive.
+Keep generated builds, schedules, scenes, images, and recordings under ignored `build/` or `results/`. Review the third-party notices and submission guide before distributing source, data, or binaries. [Third-party notices](../THIRD_PARTY_NOTICES.md) · [Packaging and final verification](packaging.md)

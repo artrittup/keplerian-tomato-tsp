@@ -58,7 +58,7 @@ First activate the existing UCRT64/PyKEP x64 environment and build the reference
 
 ```powershell
 $cpuBuild = 'build/transfer-x64'
-$trace = 'build/phase7c/profile-tree.kttspq'
+$trace = 'build/phase7c/easy.kttspq'
 New-Item -ItemType Directory -Force build/phase8d | Out-Null
 cmake --build $cpuBuild --target orbital_propagation_reference
 $reference = "./$cpuBuild/orbital-propagation/orbital_propagation_reference.exe"

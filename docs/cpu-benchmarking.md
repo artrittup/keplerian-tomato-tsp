@@ -49,6 +49,7 @@ The eight-byte `KTTSPQ1` header is the ASCII text `KTTSPQ1` and one LF. Every re
 
 ```powershell
 $cpu = './build/transfer-x64/cpu-baseline/cpu_baseline.exe'
+New-Item -ItemType Directory -Force build/phase7c | Out-Null
 & $cpu solve data/easy.kttsp build/phase7c/traced.sol --trace build/phase7c/easy.kttspq --profile on |
     Set-Content -Encoding ascii build/phase7c/trace.log
 Get-FileHash data/easy.kttsp,build/phase7c/easy.kttspq,build/phase7c/traced.sol

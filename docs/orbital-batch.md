@@ -18,7 +18,7 @@ Reproduce in a PowerShell session configured for the existing UCRT64 x64 Release
 
 ```powershell
 $build = 'build/transfer-x64'
-$trace = 'build/phase7c/profile-tree.kttspq'
+$trace = 'build/phase7c/easy.kttspq'
 cmake --build $build --target orbital_batch_benchmark
 $benchmark = "./$build/orbital-batch/orbital_batch_benchmark.exe"
 Get-FileHash $trace, data/easy.kttsp

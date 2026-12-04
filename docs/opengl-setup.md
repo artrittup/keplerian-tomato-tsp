@@ -2,6 +2,8 @@
 
 The Phase 9A application draws a colored cube in an OpenGL 3.3 core window. It is a separate C++17 target behind `KTTSP_ENABLE_OPENGL_VISUALIZATION`, which defaults to `OFF`. The target has no optimizer, PyKEP, or CUDA dependency. An OpenGL-capable driver and an interactive graphics session are required to run its window test.
 
+This guide retains the initial graphics setup and smoke test. For the current mission exporter, playback, and Dear ImGui viewer, use the demo and interface guides. [End-to-end demo](project-demo.md) · [Current mission interface](opengl-interface.md)
+
 ## Dependencies and toolchains
 
 | Component | Decision |
@@ -14,7 +16,7 @@ The Phase 9A application draws a colored cube in an OpenGL 3.3 core window. It i
 
 [GLFW releases and build options](https://www.glfw.org/download.html) · [GLFW license](https://github.com/glfw/glfw/blob/3.5.1/LICENSE.md) · [GLAD release and license](https://github.com/Dav1dde/glad/blob/v2.0.8/LICENSE) · [GLM](https://github.com/g-truc/glm) · [Dear ImGui](https://github.com/ocornut/imgui)
 
-Use UCRT64 x64 by default. It matches the existing C++ and pinned PyKEP environment if a mission exporter is built in the next phase. MSVC x64 also builds the renderer with its own GLFW library and can consume the same future mission file. Keep each compiler's dependencies and build directory separate. As with the CUDA integration, exchange versioned data across the toolchain boundary. CUDA Toolkit 13.3 Update 1 and the existing CPU configuration require no changes.
+The exporter uses UCRT64 x64 and pinned PyKEP. The renderer can use UCRT64 or MSVC x64 and consumes the same versioned mission file. Build GLFW with the matching renderer toolchain and keep the build directories separate. [Verified build combinations](project-demo.md#build-in-fresh-directories)
 
 ## Reproduce on Windows
 
