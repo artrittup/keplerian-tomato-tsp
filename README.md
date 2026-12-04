@@ -8,6 +8,8 @@ This project focuses on solving the Keplerian Tomato Traveling Salesperson Probl
 
 The optimizer runs on the CPU with optional hybrid CUDA evaluation. The separate OpenGL mission viewer shows the Moon, moving tomatoes and spacecraft playback along the validated transfers. Its optional Dear ImGui interface provides timeline controls, transfer inspection and a summary of the loaded mission. [OpenGL setup](docs/opengl-setup.md) · [Mission interface](docs/opengl-interface.md)
 
+To run the complete project from the ESA easy instance through strict validation, physical scene export, and interactive playback, use the [end-to-end demonstration](docs/project-demo.md).
+
 The standalone CUDA toolchain smoke test targets `sm_89`. [Windows setup and smoke test](docs/cuda-smoke-test.md)
 
 The standalone FP64 CUDA propagator evaluates orbital endpoint states in batches. [CUDA propagation and PyKEP comparison](docs/cuda-propagation.md)
