@@ -1,5 +1,10 @@
 #include "Hud.hpp"
-#include "MissionTimeline.hpp"
+#include "ViewerControls.hpp"
+
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+#include "MissionInterface.hpp"
+#include <imgui.h>
+#endif
 #include "OrbitScene.hpp"
 
 #include <glad/gl.h>
@@ -23,7 +28,6 @@
 namespace
 {
 using namespace orbit_view;
-constexpr double pi = 3.14159265358979323846;
 constexpr Color coral{0.99f, 0.45f, 0.32f, 1};
 constexpr Color normalArc{0.23f, 0.90f, 0.54f, 0.88f};
 constexpr Color exceptionArc{1.0f, 0.54f, 0.22f, 1.0f};
@@ -162,72 +166,6 @@ struct Mesh
     }
 };
 
-struct Camera
-{
-    double yaw = -0.96, pitch = 0.45, zoom = 1.0;
-    Vector target{};
-
-    Vector right() const { return {-std::sin(yaw), std::cos(yaw), 0}; }
-    Vector up() const { return {-std::sin(pitch)*std::cos(yaw), -std::sin(pitch)*std::sin(yaw), std::cos(pitch)}; }
-    Vector back() const { return {std::cos(pitch)*std::cos(yaw), std::cos(pitch)*std::sin(yaw), std::sin(pitch)}; }
-    double distance(double radius, double aspect) const { return 3.55 * radius * zoom / std::min(1.0, aspect); }
-    void rotate(double x, double y)
-    {
-        yaw = std::remainder(yaw - x * 0.005, 2.0*pi);
-        pitch = std::clamp(pitch + y * 0.005, -1.54, 1.54);
-    }
-    void pan(double x, double y, double scale)
-    {
-        const auto r = right(), u = up();
-        for (std::size_t i = 0; i < target.size(); ++i) { target[i] += scale * (-x*r[i] + y*u[i]); }
-    }
-    void scroll(double steps) { zoom = std::clamp(zoom * std::exp(-steps * 0.14), 0.15, 12.0); }
-};
-
-enum class Visibility { All, Exceptions, Selected };
-
-struct TransferView
-{
-    const Mission *mission = nullptr;
-    Visibility visibility = Visibility::All;
-    std::size_t index = 0;
-
-    const Transfer *selected() const
-    {
-        if (!mission || index >= mission->transfers.size()) { return nullptr; }
-        return &mission->transfers[index];
-    }
-
-    void step(int direction)
-    {
-        if (!selected()) { return; }
-        const auto count = mission->transfers.size();
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            index = (index + (direction > 0 ? 1 : count - 1)) % count;
-            if (visibility != Visibility::Exceptions || selected()->exceptional) { return; }
-        }
-    }
-
-    void show(Visibility next)
-    {
-        visibility = next;
-        if (next == Visibility::Exceptions && selected() && !selected()->exceptional) { step(1); }
-    }
-};
-
-struct Input
-{
-    Camera camera;
-    Playback time;
-    double radius;
-    TransferView transfers;
-    const MissionTimeline *timeline = nullptr;
-    bool follow = false, scrubbing = false, editingDay = false, seekError = false;
-    std::string dayText;
-    double mouseX = 0, mouseY = 0;
-};
-
 bool scrubAt(GLFWwindow *window, Input &input, double x, double y, bool starting)
 {
     if (!input.timeline) { return false; }
@@ -243,6 +181,16 @@ bool scrubAt(GLFWwindow *window, Input &input, double x, double y, bool starting
     return true;
 }
 
+bool guiCapturesMouse(const Input &input)
+{
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+    return input.graphical && ImGui::GetIO().WantCaptureMouse;
+#else
+    (void)input;
+    return false;
+#endif
+}
+
 void bindControls(GLFWwindow *window, Input &input)
 {
     glfwSetWindowUserPointer(window, &input);
@@ -254,37 +202,48 @@ void bindControls(GLFWwindow *window, Input &input)
         i.mouseX = x;
         i.mouseY = y;
         if (i.scrubbing) { scrubAt(w, i, x, y, false); return; }
-        if (glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) { i.camera.rotate(dx, dy); }
-        if (glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
+        if (i.sceneDrag == GLFW_MOUSE_BUTTON_LEFT) { i.camera.rotate(dx, dy); }
+        if (i.sceneDrag == GLFW_MOUSE_BUTTON_RIGHT)
         {
             int width, height;
             glfwGetWindowSize(w, &width, &height);
-            if (width > 0 && height > 0)
+            const double viewWidth = i.graphical ? i.viewWidth : width;
+            const double viewHeight = i.graphical ? i.viewHeight : height;
+            if (viewWidth > 0 && viewHeight > 0)
             {
-                const auto distance = i.camera.distance(i.radius, static_cast<double>(width) / height);
-                i.camera.pan(dx, dy, 2 * distance * std::tan(pi / 9.0) / height);
+                const auto distance = i.camera.distance(i.radius, viewWidth / viewHeight);
+                i.camera.pan(dx, dy, 2 * distance * std::tan(pi / 9.0) / viewHeight);
             }
         }
     });
     glfwSetMouseButtonCallback(window, [](GLFWwindow *w, int button, int action, int)
     {
-        if (button != GLFW_MOUSE_BUTTON_LEFT) { return; }
+        if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT) { return; }
         auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
         if (action == GLFW_PRESS)
         {
             double x, y;
             glfwGetCursorPos(w, &x, &y);
-            i.scrubbing = scrubAt(w, i, x, y, true);
+            if (!i.graphical && button == GLFW_MOUSE_BUTTON_LEFT) { i.scrubbing = scrubAt(w, i, x, y, true); }
+            if (!i.scrubbing && i.overView(x, y) && !guiCapturesMouse(i)) { i.sceneDrag = button; }
         }
-        else { i.scrubbing = false; }
+        else
+        {
+            if (i.sceneDrag == button) { i.sceneDrag = -1; }
+            if (button == GLFW_MOUSE_BUTTON_LEFT) { i.scrubbing = false; }
+        }
     });
     glfwSetScrollCallback(window, [](GLFWwindow *w, double, double y)
     {
-        static_cast<Input *>(glfwGetWindowUserPointer(w))->camera.scroll(y);
+        auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
+        if (i.overView(i.mouseX, i.mouseY) && !guiCapturesMouse(i)) { i.camera.scroll(y); }
     });
     glfwSetKeyCallback(window, [](GLFWwindow *w, int key, int, int action, int)
     {
         auto &i = *static_cast<Input *>(glfwGetWindowUserPointer(w));
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+        if (i.graphical && ImGui::GetIO().WantCaptureKeyboard) { return; }
+#endif
         if (i.editingDay)
         {
             if (action != GLFW_PRESS && action != GLFW_REPEAT) { return; }
@@ -312,20 +271,24 @@ void bindControls(GLFWwindow *window, Input &input)
         case GLFW_KEY_1: i.transfers.show(Visibility::All); break;
         case GLFW_KEY_2: i.transfers.show(Visibility::Exceptions); break;
         case GLFW_KEY_3: i.transfers.show(Visibility::Selected); break;
+        case GLFW_KEY_4: i.transfers.show(Visibility::Normal); break;
         case GLFW_KEY_F: if (i.timeline) { i.follow = !i.follow; } break;
         case GLFW_KEY_G:
             if (i.timeline)
             {
-                i.editingDay = true;
-                i.seekError = false;
-                i.dayText.clear();
                 i.time.playing = false;
+                if (i.graphical) { i.requestDayInput = true; }
+                else
+                {
+                    i.editingDay = true;
+                    i.seekError = false;
+                    i.dayText.clear();
+                }
             }
             break;
         case GLFW_KEY_LEFT:
         case GLFW_KEY_RIGHT:
-            i.transfers.step(key == GLFW_KEY_RIGHT ? 1 : -1);
-            if (const auto *leg = i.transfers.selected()) { i.time.seek(leg->departureDay); }
+            i.stepLeg(key == GLFW_KEY_RIGHT ? 1 : -1);
             break;
         case GLFW_KEY_D:
         case GLFW_KEY_A:
@@ -398,6 +361,11 @@ public:
                     exceptionFirst_.push_back(arcFirst_.back());
                     exceptionCount_.push_back(arcCount_.back());
                 }
+                else
+                {
+                    normalFirst_.push_back(arcFirst_.back());
+                    normalCount_.push_back(arcCount_.back());
+                }
                 for (const auto &sample : leg.samples)
                 {
                     const auto &p = sample.position;
@@ -437,22 +405,22 @@ public:
     }
     ~Renderer() { glDeleteProgram(program_); }
 
-    void frame(int width, int height, const Input &input)
+    void frame(int width, int height, const Input &input, std::optional<SceneViewport> sceneArea = std::nullopt)
     {
-        auto camera = input.camera;
         const auto &time = input.time;
         const auto state = input.timeline ? std::optional<MissionState>(input.timeline->stateAt(time.day)) : std::nullopt;
-        if (input.follow && state)
-        {
-            for (std::size_t i = 0; i < camera.target.size(); ++i)
-            {
-                camera.target[i] += state->spacecraft.position[i] / metersPerUnit;
-            }
-        }
-        glViewport(0, 0, width, height);
+        const auto camera = effectiveCamera(input, state);
+        const auto area = sceneArea.value_or(SceneViewport{0, 0, width, height});
+        glUseProgram(program_);
+        glViewport(area.x, area.y, area.width, area.height);
         glEnable(GL_DEPTH_TEST);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        const double aspect = static_cast<double>(width) / height;
+        if (sceneArea)
+        {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(area.x, area.y, area.width, area.height);
+        }
+        const double aspect = static_cast<double>(area.width) / area.height;
         const auto vec = [&](const char *name, const Vector &v)
         {
             glUniform3f(glGetUniformLocation(program_, name), static_cast<float>(v[0]),
@@ -469,19 +437,22 @@ public:
 
         glDepthMask(GL_FALSE);
         glUniform1i(mode_, 1);
-        glBindVertexArray(orbits_.vao);
-        glMultiDrawArrays(GL_LINE_LOOP, first_.data(), count_.data(), static_cast<GLsizei>(count_.size()));
-        drawArcs(input.transfers, state ? state->activeLeg : std::nullopt);
+        if (input.showOrbits)
+        {
+            glBindVertexArray(orbits_.vao);
+            glMultiDrawArrays(GL_LINE_LOOP, first_.data(), count_.data(), static_cast<GLsizei>(count_.size()));
+        }
+        if (input.showTransfers) { drawArcs(input.transfers, state ? state->activeLeg : std::nullopt); }
         glDepthMask(GL_TRUE);
 
         markers_.clear();
         for (std::size_t id = 0; id < scene_.orbits.size(); ++id)
         {
-            const Color color = !state ? coral : state->tomato == id ? currentMarker :
+            const Color color = !state || !input.highlightVisits ? coral : state->tomato == id ? currentMarker :
                                 input.timeline->visited(id, *state) ? visitedMarker : unvisitedMarker;
             markers_.push_back(vertexAt(positionAt(scene_.orbits[id], time.day - time.start), color));
         }
-        if (input.transfers.visibility == Visibility::Selected)
+        if (input.showTransfers && input.transfers.visibility == Visibility::Selected)
         {
             if (const auto *leg = input.transfers.selected())
             {
@@ -502,7 +473,8 @@ public:
             glDepthFunc(GL_LESS);
         }
 
-        if (width >= 460 && height >= 320) { drawHud(width, height, input, state); }
+        if (sceneArea) { glDisable(GL_SCISSOR_TEST); }
+        if (!input.graphical && width >= 460 && height >= 320) { drawHud(width, height, input, state); }
     }
 
     double radius = moonRadiusMeters / metersPerUnit;
@@ -510,6 +482,7 @@ public:
     std::size_t visibleArcCount(const TransferView &view) const
     {
         if (view.visibility == Visibility::Selected) { return view.selected() ? 1 : 0; }
+        if (view.visibility == Visibility::Normal) { return normalCount_.size(); }
         return view.visibility == Visibility::Exceptions ? exceptionCount_.size() : arcCount_.size();
     }
 
@@ -524,16 +497,16 @@ private:
         }
         else
         {
-            const auto &first = view.visibility == Visibility::Exceptions ? exceptionFirst_ : arcFirst_;
-            const auto &count = view.visibility == Visibility::Exceptions ? exceptionCount_ : arcCount_;
+            const auto &first = view.visibility == Visibility::Exceptions ? exceptionFirst_ :
+                                view.visibility == Visibility::Normal ? normalFirst_ : arcFirst_;
+            const auto &count = view.visibility == Visibility::Exceptions ? exceptionCount_ :
+                                view.visibility == Visibility::Normal ? normalCount_ : arcCount_;
             if (!count.empty())
             {
                 glMultiDrawArrays(GL_LINE_STRIP, first.data(), count.data(), static_cast<GLsizei>(count.size()));
             }
         }
-        if (active && (view.visibility == Visibility::All ||
-                       (view.visibility == Visibility::Selected && view.index == *active) ||
-                       (view.visibility == Visibility::Exceptions && view.mission->transfers[*active].exceptional)))
+        if (active && view.includes(*active))
         {
             glUniform1i(activeArc_, 1);
             glDrawArrays(GL_LINE_STRIP, arcFirst_[*active], arcCount_[*active]);
@@ -566,7 +539,8 @@ private:
             const float x = width - 318.0f;
             hud.box(x, 22, 296, 172, panel);
             const char *filter = view.visibility == Visibility::All ? "ALL" :
-                                 view.visibility == Visibility::Exceptions ? "EXCEPTIONS" : "SELECTED";
+                                 view.visibility == Visibility::Exceptions ? "EXCEPTIONS" :
+                                 view.visibility == Visibility::Normal ? "NORMAL" : "SELECTED";
             hud.text(x+14, 35, 1.5f, std::string(filter) + " / " + std::to_string(visibleArcCount(view)) + " ARCS", pale);
             if (const auto *leg = view.selected())
             {
@@ -640,8 +614,8 @@ private:
     std::size_t moonVertices_ = 0;
     std::vector<GLint> first_;
     std::vector<GLsizei> count_;
-    std::vector<GLint> arcFirst_, exceptionFirst_;
-    std::vector<GLsizei> arcCount_, exceptionCount_;
+    std::vector<GLint> arcFirst_, exceptionFirst_, normalFirst_;
+    std::vector<GLsizei> arcCount_, exceptionCount_, normalCount_;
     std::vector<Vertex> markers_;
     std::vector<Vertex> marker_{1};
 };
@@ -737,6 +711,14 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
             require(view.selected()->exceptional && containsArcColor(onlyExceptions, true) &&
                     !containsArcColor(onlyExceptions, false), "Exception-only frame did not isolate orange arcs");
         }
+        view.show(Visibility::Normal);
+        require(renderer.visibleArcCount(view) == total - static_cast<std::size_t>(exceptions), "Normal filter failed");
+        if (renderer.visibleArcCount(view) != 0)
+        {
+            const auto onlyNormal = renderMiddle();
+            require(!view.selected()->exceptional && containsArcColor(onlyNormal, false) &&
+                    !containsArcColor(onlyNormal, true), "Normal-only frame did not isolate green arcs");
+        }
         view.show(Visibility::Selected);
         require(renderer.visibleArcCount(view) == 1 && containsArcColor(renderMiddle(), view.selected()->exceptional),
                 "Individual transfer is missing its expected color");
@@ -802,12 +784,12 @@ void verify(GLFWwindow *window, Renderer &renderer, Input &input)
 
 struct Options
 {
-    bool verify = false;
+    bool verify = false, verifyInterface = false;
     int frames = 0;
     double day, zoom = 1.0;
     Visibility visibility = Visibility::All;
     std::size_t leg = 1;
-    bool follow = false;
+    bool follow = false, identifiers = false;
     std::filesystem::path screenshot;
 };
 
@@ -826,6 +808,7 @@ Options options(int argc, char **argv, const Scene &scene)
     Options o{};
     o.day = scene.startDay;
     if (argc == 3 && std::string_view(argv[2]) == "--verify") { o.verify = true; return o; }
+    if (argc == 3 && std::string_view(argv[2]) == "--verify-interface") { o.verifyInterface = true; return o; }
     for (int i = 2; i < argc; i += 2)
     {
         require(i + 1 < argc, "Missing viewer option value");
@@ -836,13 +819,15 @@ Options options(int argc, char **argv, const Scene &scene)
         else if (flag == "--benchmark") { o.frames = number<int>(argv[i+1]); }
         else if (flag == "--leg") { o.leg = number<std::size_t>(argv[i+1]); }
         else if (flag == "--follow" && std::string_view(argv[i+1]) == "on") { o.follow = true; }
+        else if (flag == "--ids" && std::string_view(argv[i+1]) == "on") { o.identifiers = true; }
         else if (flag == "--transfers")
         {
             const std::string_view filter = argv[i+1];
             if (filter == "all") { o.visibility = Visibility::All; }
+            else if (filter == "normal") { o.visibility = Visibility::Normal; }
             else if (filter == "exceptions") { o.visibility = Visibility::Exceptions; }
             else if (filter == "selected") { o.visibility = Visibility::Selected; }
-            else { throw std::invalid_argument("Expected --transfers all|exceptions|selected"); }
+            else { throw std::invalid_argument("Expected --transfers all|normal|exceptions|selected"); }
         }
         else { throw std::runtime_error("Unknown viewer option"); }
     }
@@ -871,13 +856,31 @@ int run(const Scene &scene, const Options &options)
 #endif
     glfwWindowHint(GLFW_DEPTH_BITS, 24);
     glfwWindowHint(GLFW_SAMPLES, 4);
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+    const bool graphical = !options.verify;
+#else
+    const bool graphical = false;
+#endif
+    require(!options.verifyInterface || (graphical && timeline), "Interface verification requires Dear ImGui and a mission scene");
+    int windowWidth = graphical ? 1440 : 1200, windowHeight = graphical ? 900 : 800;
+    if (graphical && !options.verifyInterface && !options.frames && options.screenshot.empty())
+    {
+        if (auto *monitor = glfwGetPrimaryMonitor())
+        {
+            int workWidth = 0, workHeight = 0;
+            glfwGetMonitorWorkarea(monitor, nullptr, nullptr, &workWidth, &workHeight);
+            if (workWidth > 0) { windowWidth = std::clamp(workWidth - 48, 820, windowWidth); }
+            if (workHeight > 0) { windowHeight = std::clamp(workHeight - 64, 560, windowHeight); }
+        }
+    }
     const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-        glfwCreateWindow(1200, 800, scene.mission ? "KTTSP - Mission Transfers" : "KTTSP - Moon and Tomato Orbits",
+        glfwCreateWindow(windowWidth, windowHeight,
+                         scene.mission ? "KTTSP - Mission Viewer" : "KTTSP - Moon and Tomato Orbits",
                          nullptr, nullptr), glfwDestroyWindow);
     require(window != nullptr, "Could not create the OpenGL window");
     glfwMakeContextCurrent(window.get());
     require(gladLoadGL(glfwGetProcAddress) && GLAD_GL_VERSION_3_3, "Could not load OpenGL 3.3");
-    glfwSwapInterval(options.frames || options.verify || !options.screenshot.empty() ? 0 : 1);
+    glfwSwapInterval(options.frames || options.verify || options.verifyInterface || !options.screenshot.empty() ? 0 : 1);
     std::cout << "OpenGL " << glGetString(GL_VERSION) << " | " << glGetString(GL_VENDOR)
               << " | " << glGetString(GL_RENDERER) << "\nLoaded " << scene.orbits.size() << " tomato orbits\n";
 
@@ -887,18 +890,96 @@ int run(const Scene &scene, const Options &options)
                 {scene.mission ? &*scene.mission : nullptr, Visibility::All, options.leg - 1},
                 timeline ? &*timeline : nullptr, options.follow};
     input.camera.zoom = options.zoom;
+    input.showIds = options.identifiers;
     if (options.verify) { verify(window.get(), renderer, input); return 0; }
     input.transfers.show(options.visibility);
     bindControls(window.get(), input);
-    glfwSetWindowSizeLimits(window.get(), scene.mission ? 660 : 460, scene.mission ? 480 : 320,
+    glfwSetWindowSizeLimits(window.get(), graphical ? 820 : scene.mission ? 660 : 460,
+                            graphical ? 560 : scene.mission ? 480 : 320,
                             GLFW_DONT_CARE, GLFW_DONT_CARE);
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+    MissionInterface gui(window.get(), scene);
+    input.graphical = true;
+#endif
+    const auto draw = [&](int width, int height)
+    {
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+        const auto viewport = gui.beginFrame(input, width, height);
+        renderer.frame(width, height, input, viewport);
+        gui.render(input);
+        return viewport;
+#else
+        renderer.frame(width, height, input);
+        return SceneViewport{0, 0, width, height};
+#endif
+    };
+#ifdef KTTSP_HAS_MISSION_INTERFACE
+    if (options.verifyInterface)
+    {
+        input.time.playing = false;
+        const auto frame = [&]
+        {
+            glfwPollEvents();
+            int width, height;
+            glfwGetFramebufferSize(window.get(), &width, &height);
+            require(width > 0 && height > 0, "Interface test requires a drawable framebuffer");
+            const auto viewport = draw(width, height);
+            require(viewport.x > 0 && viewport.y > 0 && viewport.width > 0 && viewport.height > 0 &&
+                    viewport.x + viewport.width <= width && viewport.y + viewport.height <= height,
+                    "Mission interface viewport is outside the framebuffer");
+            require(ImGui::GetDrawData()->TotalVtxCount > 500 && glGetError() == GL_NO_ERROR,
+                    "Mission interface failed to render");
+            glfwSwapBuffers(window.get());
+            return viewport;
+        };
+        frame();
+        const auto wide = frame();
+        const auto camera = input.camera;
+        const auto click = [&](MissionInterface::TestControl control)
+        {
+            gui.reproduceClick(control, true);
+            frame();
+            gui.reproduceClick(control, false);
+            frame();
+        };
+        click(MissionInterface::TestControl::Follow);
+        require(input.follow && input.sceneDrag == -1 && input.camera.target == camera.target &&
+                input.camera.yaw == camera.yaw && input.camera.pitch == camera.pitch, "Follow control did not preserve camera input");
+        if (const auto *leg = input.transfers.selected())
+        {
+            click(MissionInterface::TestControl::Arrival);
+            require(input.time.day == leg->arrivalDay && !input.time.playing, "Arrival button did not seek to the exact epoch");
+            click(MissionInterface::TestControl::Timeline);
+            const auto midpoint = (input.time.start + input.time.end) * 0.5;
+            require(std::abs(input.time.day - midpoint) < (input.time.end - input.time.start) * 0.005 &&
+                    !input.time.playing, "Mission slider did not seek and pause");
+            click(MissionInterface::TestControl::Restart);
+            require(input.time.day == input.time.start, "Restart button did not restore the initial epoch");
+        }
+        input.showIds = true;
+        glfwSetWindowSize(window.get(), 980, 720);
+        const auto compact = frame();
+        require(compact.width < wide.width && compact.height < wide.height, "Compact viewport did not resize");
+        std::cout << "ImGui " << ImGui::GetVersion()
+                  << " | wide and compact viewports, follow, arrival, slider, restart and identifiers verified\n";
+        return 0;
+    }
+#endif
     if (!options.screenshot.empty())
     {
         input.time.playing = false;
         int width, height;
         glfwGetFramebufferSize(window.get(), &width, &height);
         require(width > 0 && height > 0, "Capture requires a drawable framebuffer");
-        renderer.frame(width, height, input);
+        if (graphical)
+        {
+            draw(width, height);
+            glfwSwapBuffers(window.get());
+            glfwPollEvents();
+            glfwGetFramebufferSize(window.get(), &width, &height);
+            require(width > 0 && height > 0, "Capture requires a drawable framebuffer");
+        }
+        draw(width, height);
         capture(options.screenshot, width, height);
         require(glGetError() == GL_NO_ERROR, "OpenGL capture failed");
         glfwSwapBuffers(window.get());
@@ -919,7 +1000,7 @@ int run(const Scene &scene, const Options &options)
         int width, height;
         glfwGetFramebufferSize(window.get(), &width, &height);
         if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.1); continue; }
-        renderer.frame(width, height, input);
+        draw(width, height);
         if (options.frames) { glFinish(); }
         glfwSwapBuffers(window.get());
         if (!options.frames) { continue; }
@@ -943,8 +1024,9 @@ int main(int argc, char **argv)
 {
     try
     {
-        require(argc >= 2, "Usage: kttsp_orbit_viewer SCENE [--verify | --benchmark FRAMES | --capture FILE.ppm]\n"
-                           "       [--day DAY] [--zoom FACTOR] [--transfers all|exceptions|selected] [--leg ONE_BASED] [--follow on]");
+        require(argc >= 2, "Usage: kttsp_orbit_viewer SCENE [--verify | --verify-interface | --benchmark FRAMES | --capture FILE.ppm]\n"
+                           "       [--day DAY] [--zoom FACTOR] [--transfers all|normal|exceptions|selected] [--leg ONE_BASED]"
+                           " [--follow on] [--ids on]");
         const auto scene = readScene(argv[1]);
         return run(scene, options(argc, argv, scene));
     }

@@ -6,7 +6,7 @@ Language: C++
 
 This project focuses on solving the Keplerian Tomato Traveling Salesperson Problem using algorithmic and metaheuristic approaches.
 
-The optimizer runs on the CPU with optional hybrid CUDA evaluation. The separate OpenGL viewer renders the Moon, the moving ESA easy tomatoes and spacecraft playback along the validated transfers. [OpenGL setup](docs/opengl-setup.md) · [Mission playback](docs/opengl-playback.md)
+The optimizer runs on the CPU with optional hybrid CUDA evaluation. The separate OpenGL mission viewer shows the Moon, moving tomatoes and spacecraft playback along the validated transfers. Its optional Dear ImGui interface provides timeline controls, transfer inspection and a summary of the loaded mission. [OpenGL setup](docs/opengl-setup.md) · [Mission interface](docs/opengl-interface.md)
 
 The standalone CUDA toolchain smoke test targets `sm_89`. [Windows setup and smoke test](docs/cuda-smoke-test.md)
 

@@ -23,6 +23,8 @@ The white-and-cyan diamond marks the spacecraft. Current tomato markers are brig
 
 ## Controls
 
+The Phase 9E graphical interface provides the same playback controls plus mission panels, filters and camera presets. [Mission interface setup and controls](opengl-interface.md)
+
 | Control | Action |
 | --- | --- |
 | Space | Play or pause |
